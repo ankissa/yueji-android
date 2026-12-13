@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.util.AtomicFile;
+import android.view.HapticFeedbackConstants;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.Toast;
@@ -60,6 +62,28 @@ public final class MainActivity extends Activity {
     }
 
     public final class Storage {
+        private final SharedPreferences preferences = getSharedPreferences("preferences", MODE_PRIVATE);
+
+        @JavascriptInterface public boolean hapticsEnabled() {
+            return preferences.getBoolean("haptics", true);
+        }
+        @JavascriptInterface public void setHapticsEnabled(boolean enabled) {
+            preferences.edit().putBoolean("haptics", enabled).apply();
+        }
+        @JavascriptInterface public void haptic(String type) {
+            final int effect;
+            if ("key".equals(type)) effect = HapticFeedbackConstants.KEYBOARD_TAP;
+            else if ("select".equals(type)) effect = Build.VERSION.SDK_INT >= 34
+                    ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.VIRTUAL_KEY;
+            else if ("confirm".equals(type)) effect = Build.VERSION.SDK_INT >= 30
+                    ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY;
+            else return;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && web.hasWindowFocus() && hapticsEnabled()) {
+                    web.performHapticFeedback(effect);
+                }
+            });
+        }
         @JavascriptInterface public synchronized String read() {
             try { return new String(book.readFully(), StandardCharsets.UTF_8); }
             catch (FileNotFoundException e) { return book.getBaseFile().exists() ? "error" : ""; }

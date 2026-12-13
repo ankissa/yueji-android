@@ -4,7 +4,13 @@
 
 [下载最新正式版和校验文件](https://github.com/ankissa/yueji-android/releases/latest) · [历史版本](https://github.com/ankissa/yueji-android/releases)
 
-## iPhone 网页试用版 v1.2.1
+## 按键震动
+
+从 v1.2.2 起，点底部「＋」、切换收支或类别、输入和清空金额时有触感反馈。新增或编辑明细在保存成功后才有确认反馈。重复选择和无效输入不会触发震动。
+
+「我的」→「使用偏好」→「按键震动」默认开启，可随时关闭。设置只保存在当前设备的应用或浏览器中，不随账本备份和恢复。安卓遵循系统触感设置，手感因设备而异。网页版仅使用标准震动接口，iPhone Safari 等不支持的浏览器会隐藏开关。
+
+## iPhone 网页试用版 v1.2.2
 
 用 Safari 打开 [月记 PWA](https://ankissa.github.io/yueji-android/)，点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」选项，请保持开启。**先从主屏幕图标打开，再开始记账或导入备份**。首次打开请联网，在「我的」看到「可离线使用」后即可断网试用。联网打开会检查网页更新，新版下载完后关闭所有月记窗口再打开即可。
 
@@ -65,7 +71,7 @@ node tests/model.test.js
 
 本地测试包输出至 `out/Yueji-debug.apk`。正式签名时在环境变量 `YUEJI_STORE_PASS` 中提供口令，运行 `./build.ps1 -Keystore <仓库外的密钥库路径> -Alias <别名>`。自行编译的签名与发布版不同，切换前请导出备份。
 
-安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查版本提示与交互。v1.2.1 已通过模型测试、Chrome 移动视口交互检查和 APK 签名、对齐校验。本次安卓仅同步版本号，快捷指令、提醒和快照属于网页版功能。浏览器检查使用模拟原生接口，尚未完成 Android 真机安装、浏览器下载交接及系统文件选择器验证。
+安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查版本提示与交互，运行 `node tests/haptics.test.js` 检查触感的触发条件、开关和保存失败处理。浏览器测试使用模拟原生接口，震动手感、系统触感开关、浏览器下载交接及系统文件选择器需要在安卓真机验证。
 
 ### PWA 构建与测试
 

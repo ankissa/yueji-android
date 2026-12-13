@@ -34,6 +34,15 @@ const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="
 let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
 let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
+let hapticsEnabled=false;
+const hasHaptics=native && typeof native.haptic==='function';
+if(hasHaptics){
+  try { hapticsEnabled=native.hapticsEnabled(); } catch(e) { /* Keep the ledger usable. */ }
+}
+function haptic(type){
+  if(!hapticsEnabled) return;
+  try { native.haptic(type); } catch(e) { /* Feedback is optional. */ }
+}
 const currentVersion=native && native.version ? native.version() : '';
 let checking=false,latest='',dismissed=false;
 function isNewer(version,current){
@@ -91,7 +100,7 @@ function save(next,msg,target=month) {
     const raw=JSON.stringify(next);
     Book.parse(raw);
     if (!native.write(raw)) throw Error();
-  } catch(e) {notify('未保存，请检查剩余空间和账本大小');return;}
+  } catch(e) {notify('未保存，请检查剩余空间和账本大小');return false;}
   data=next;
   if(month!==target) price=0;
   month=target;
@@ -99,6 +108,7 @@ function save(next,msg,target=month) {
   query=''; searching=false;
   render();
   notify(msg);
+  return true;
 }
 function changeMonth(m) {
   if(!Book.monthOK(m)) return notify('请选择 1900 至 2199 年的月份');
@@ -185,6 +195,10 @@ function plan(){
 function settings(){
   return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记${currentVersion?' · '+esc(currentVersion):''}</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p>
   <div id="updates" aria-live="polite"></div></section>
+  ${hasHaptics?`<section class="card"><h2>使用偏好</h2>
+    <button type="button" class="entry" data-act="haptics" role="switch" aria-label="按键震动" aria-checked="${hapticsEnabled}">
+      <span>按键震动<small>记账时提供轻微的触感反馈</small></span>
+    </button></section>`:''}
   <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
   <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
   <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
@@ -210,6 +224,7 @@ function showAmount(){
   formula.scrollLeft=formula.scrollWidth;
   $('amount').textContent=sum ? money(total) : text||'0.00';
   $('amount').classList.toggle('empty',!text);
+  return text;
 }
 function showDate(){
   const date=$('date').value;
@@ -261,6 +276,14 @@ function back(){
   else native.closeApp();
 }
 function action(a,b){
+  if(a==='haptics'){
+    try {
+      native.setHapticsEnabled(!hapticsEnabled);
+      hapticsEnabled=!hapticsEnabled;
+      b.setAttribute('aria-checked',String(hapticsEnabled));
+    } catch(e) { notify('未能保存按键震动设置'); }
+    return;
+  }
   if(a==='checkUpdate') return checkUpdate(true);
   if(a==='later'){dismissed=true;return updateControls();}
   if(a==='download'||a==='releases') return native.openRelease(a==='download');
@@ -273,20 +296,29 @@ function action(a,b){
     page=Number(a.slice(3)); searching=false;query='';price=0;shown=80;
     render();window.scrollTo(0,0);return;
   }
-  if(a==='add') return editor(-1);
+  if(a==='add'){
+    if(b.classList.contains('fab')) haptic('select');
+    return editor(-1);
+  }
   if(a.startsWith('edit')) return editor(+a.slice(4));
   if(a.startsWith('bar')){
     const i=Number(a.slice(3));return notify(`${i+1} 日支出 ¥${money(st.daily[i])}`);
   }
   if(a==='in'||a==='out'){
-    if(kind!==a){kind=a;$('cat').value=cats[a][0];categoryButtons();}return;
+    if(kind!==a){kind=a;$('cat').value=cats[a][0];categoryButtons();haptic('select');}return;
   }
-  if(a.startsWith('cat')){$('cat').value=cats[kind][+a.slice(3)];categoryButtons();return;}
+  if(a.startsWith('cat')){
+    const category=cats[kind][+a.slice(3)];
+    if($('cat').value!==category){$('cat').value=category;categoryButtons();haptic('select');}
+    return;
+  }
   if(a.startsWith('key')){
+    const before=calculator.read().text;
     const warning=calculator.press(a.slice(3));
     if(warning) notify(warning);
     else $('toast').hidden=true;
-    showAmount();
+    const after=showAmount();
+    if(!warning && before!==after) haptic(a==='keyclear'?'select':'key');
     return;
   }
   if(a==='save'){
@@ -297,9 +329,9 @@ function action(a,b){
     const rows=data.rows.slice();
     rows[editing<0?rows.length:editing]={date,kind,cat,note,amount};
     const oldPage=page;page=0;
-    save({...data,rows},editing<0?'已记一笔':'已保存修改',date.slice(0,7));
-    if(!$('overlay').hidden)page=oldPage;
-    else window.scrollTo(0,0);
+    const saved=save({...data,rows},editing<0?'已记一笔':'已保存修改',date.slice(0,7));
+    if(!saved) page=oldPage;
+    else {haptic('confirm');window.scrollTo(0,0);}
     return;
   }
   if(a==='delete'){openSheet('确认删除这笔记录？',btn('confirmDelete','删除记录','primary danger')+btn('close','取消','link'));return;}

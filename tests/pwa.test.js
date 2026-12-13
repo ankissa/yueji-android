@@ -28,12 +28,16 @@ async function test(engine, url) {
     const errors = [];
     // Keep tests out of the system share sheet. Verify the file handoff separately.
     await ctx.addInitScript(() => {
+      if (!/^https?:$/.test(location.protocol)) return;
       const RealDate = Date;
       window.Date = class extends RealDate {
         constructor(...args) {
           super(...(args.length ? args : [2026,11,10 + (window.testDay || 0),12,30,15]));
         }
       };
+      window.pulses = [];
+      Object.defineProperty(navigator,'vibrate',{value:sessionStorage.getItem('mockVibration')
+        ? ms=>{window.pulses.push(ms);return true;} : undefined, configurable:true});
       Object.defineProperty(navigator,'canShare',{value:({files})=>window.testShare === 'txt'
         ? files[0].type === 'text/plain' : !!window.testShare});
       Object.defineProperty(navigator,'share',{value:async ({files})=>{
@@ -54,7 +58,8 @@ async function test(engine, url) {
     await p.locator('#dismiss').tap();
     await tap('nav3');
     await p.waitForFunction(()=>document.querySelector('#updates')?.textContent.includes('可离线使用'));
-    assert.match(await p.textContent('main'),/1\.2\.1/);
+    assert.match(await p.textContent('main'),/1\.2\.2/);
+    assert.equal(await p.getByRole('switch',{name:'按键震动'}).count(),0);
     assert.doesNotMatch(await p.textContent('main'),/下载更新|APK/);
     await point('settings');
     await web('guide');
@@ -167,6 +172,26 @@ async function test(engine, url) {
       await tap(a);
       assert(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),a);
     }
+    // Test a standard vibration-capable browser separately from the iPhone fallback.
+    await p.evaluate(()=>sessionStorage.setItem('mockVibration','1'));
+    await p.reload();
+    await tap('nav3');
+    const toggle = p.getByRole('switch',{name:'按键震动'});
+    assert.equal(await toggle.getAttribute('aria-checked'),'true');
+    await toggle.evaluate(el=>el.scrollIntoView({block:'center'}));
+    await point('haptics');
+    await tap('add'); await tap('key1'); await tap('save'); await saved();
+    assert.deepEqual(await p.evaluate(()=>pulses),[12,8,20]);
+    await p.evaluate(()=>{Ledger.write=async()=>false;});
+    await tap('add'); await tap('key2'); await tap('save');
+    await p.waitForFunction(()=>document.querySelector('#toast').textContent.includes('未保存'));
+    assert.deepEqual(await p.evaluate(()=>pulses),[12,8,20,12,8]);
+    await tap('close');
+    await tap('nav3'); await toggle.click(); await p.reload();
+    await tap('nav3');
+    assert.equal(await toggle.getAttribute('aria-checked'),'false');
+    await tap('add'); await tap('key1'); await tap('save'); await saved();
+    assert.deepEqual(await p.evaluate(()=>pulses),[]);
     assert.deepEqual(errors,[]);
     console.log('PASS',engine.name(),url,'offline reload, edit, budget, stats, JSON, CSV, stale writes, mobile layout, share/cancel, TXT, reminder, snapshots and recovery');
   } finally { await browser.close(); }

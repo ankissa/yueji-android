@@ -53,6 +53,9 @@ p{margin:8px 0;line-height:1.75}
 .entry+.entry,.pair{border-top:1px solid var(--line)}
 .entry span{flex:1;overflow-wrap:anywhere;font-weight:500}
 .entry small{display:block;margin-top:1px}
+.entry[role=switch]{padding-bottom:0}
+.entry[role=switch]::after{content:"";width:44px;height:26px;border-radius:16px;flex:none;background:radial-gradient(circle at 13px center,white 9px,transparent 10px),#788681}
+.entry[aria-checked=true]::after{background:radial-gradient(circle at 31px center,white 9px,transparent 10px),var(--jade)}
 .entry b{font-size:16px;font-weight:600}
 .badge{height:39px;width:39px;flex:none;border-radius:14px;display:grid;place-items:center}
 .green,.active{color:var(--jade)}

@@ -13,7 +13,7 @@ async function test(){
     await p.addInitScript(()=>{
       window.calls=[];
       window.Ledger={
-        read:()=>'',version:()=>'1.2.1',
+        read:()=>'',version:()=>'1.2.2',
         checkUpdate:manual=>calls.push(['check',manual]),
         openRelease:download=>calls.push(['open',download])
       };
@@ -43,12 +43,12 @@ async function test(){
     assert.deepEqual(await p.evaluate(()=>calls),[
       ['check',false],['open',true],['check',true],['open',false]
     ]);
-    for(const v of ['1.2.1','1.2.0','1.1.9','0.99.99']){
+    for(const v of ['1.2.2','1.2.1','1.2.0','1.1.9','0.99.99']){
       await tap('checkUpdate');
       await reply(v);
       assert.match(await status(),/已是最新版本/);
     }
-    for(const v of ['1.2.2','2.0.0']){
+    for(const v of ['1.2.3','2.0.0']){
       await tap('checkUpdate');
       await reply(v);
       assert.match(await status(),/下载更新/);
