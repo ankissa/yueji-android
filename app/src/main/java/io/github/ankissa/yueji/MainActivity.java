@@ -15,15 +15,17 @@ import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.graphics.Color;
-import org.json.JSONArray;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.provider.Settings;
+import java.util.Arrays;
 import org.json.JSONObject;
 import java.io.*;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import javax.net.ssl.HttpsURLConnection;
 
 public final class MainActivity extends Activity {
     private static final int IMPORT = 1, EXPORT = 2, LIMIT = 8 * 1024 * 1024;
@@ -33,10 +35,11 @@ public final class MainActivity extends Activity {
     private AtomicFile book;
     private byte[] pending;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private static final String RELEASES = "https://github.com/ankissa/yueji-android/releases/";
-    private static final String LATEST = "https://api.github.com/repos/ankissa/yueji-android/releases/latest";
+    private static final int ALLOW_INSTALL = 3;
     private final ExecutorService updates = Executors.newSingleThreadExecutor();
-    private volatile String available = "";
+    private Release available;
+    private volatile int generation;
+    private boolean resumed;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -168,71 +171,134 @@ public final class MainActivity extends Activity {
             updates.execute(() -> {
                 SharedPreferences prefs = getSharedPreferences("updates",MODE_PRIVATE);
                 String day = LocalDate.now().toString();
-                if (manual || !day.equals(prefs.getString("day",""))) {
-                    // Count attempts even when offline. A manual retry is always allowed.
-                    prefs.edit().putString("day",day).remove("release").apply();
-                    try {
-                        available = latestVersion();
-                        prefs.edit().putString("release",available).apply();
-                    } catch (Exception e) { available = ""; }
-                } else {
-                    available = prefs.getString("release","");
-                }
-                String result = JSONObject.quote(available);
+                boolean fresh = manual || !day.equals(prefs.getString("checkedDay",""));
+                Release result = null;
+                try {
+                    String json;
+                    if (fresh) {
+                        prefs.edit().putString("checkedDay",day).remove("metadata").apply();
+                        json = Release.fetch();
+                    } else json = prefs.getString("metadata","");
+                    result = Release.parse(json);
+                    if (fresh) prefs.edit().putString("metadata",json).apply();
+                } catch (Exception ignored) { /* Keep offline bookkeeping usable. */ }
+                Release release = result;
                 runOnUiThread(() -> {
-                    if (!isDestroyed()) web.evaluateJavascript("updateChecked("+result+")",null);
+                    if (isDestroyed()) return;
+                    available = release;
+                    String args = release==null ? "''" : JSONObject.quote(release.version)+","
+                            +JSONObject.quote(release.notes)+","+release.size+","+fresh;
+                    web.evaluateJavascript("updateChecked("+args+")",null);
                 });
             });
         }
-        @JavascriptInterface public void openRelease(boolean download) {
-            String v = available;
-            String url = download && validVersion(v) ? apkUrl(v) : RELEASES+"latest";
+        @JavascriptInterface public void openRelease() {
             runOnUiThread(() -> {
-                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
-                catch (RuntimeException e) { message("无法打开下载链接，请检查浏览器"); }
+                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Release.PAGE+"latest"))); }
+                catch (RuntimeException e) { message("无法打开发布页，请检查浏览器"); }
+            });
+        }
+        @JavascriptInterface public void downloadUpdate(String version) {
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                Release release = available;
+                if (release==null || !release.version.equals(version)) {
+                    updateStatus("failed");
+                    return;
+                }
+                int request = ++generation;
+                updates.execute(() -> prepareUpdate(release, request));
+            });
+        }
+        @JavascriptInterface public void cancelUpdate() {
+            runOnUiThread(() -> generation++);
+        }
+        @JavascriptInterface public void authorizeUpdate() {
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:"+getPackageName())), ALLOW_INSTALL);
+                } catch (RuntimeException e) { updateStatus("blocked"); }
             });
         }
     }
 
-    private static boolean validVersion(String v) {
-        return v.matches("[0-9]{1,6}([.][0-9]{1,6}){2}");
+    private void updateStatus(String state) {
+        if (!isDestroyed()) web.evaluateJavascript("updateStatus("+JSONObject.quote(state)+")",null);
     }
-    private static String apkUrl(String v) {
-        return RELEASES+"download/v"+v+"/Yueji-"+v+".apk";
+
+    private static Signature[] signers(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return info.signingInfo==null ? null : info.signingInfo.getApkContentsSigners();
+        }
+        return info.signatures;
     }
-    private static String latestVersion() throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection)new URL(LATEST).openConnection();
-        connection.setConnectTimeout(6000);
-        connection.setReadTimeout(8000);
-        connection.setInstanceFollowRedirects(false);
-        connection.setUseCaches(false);
-        connection.setRequestProperty("User-Agent","Yueji-Android");
-        connection.setRequestProperty("Accept","application/vnd.github+json");
+
+    private boolean validUpgrade(File apk, Release release) throws Exception {
+        PackageManager pm = getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+        PackageInfo installed = pm.getPackageInfo(getPackageName(),flags);
+        PackageInfo candidate = pm.getPackageArchiveInfo(apk.getAbsolutePath(),flags);
+        if (candidate==null || !getPackageName().equals(candidate.packageName)
+                || !release.version.equals(candidate.versionName)) return false;
+        boolean newer = Build.VERSION.SDK_INT >= 28
+                ? candidate.getLongVersionCode()>installed.getLongVersionCode()
+                : candidate.versionCode>installed.versionCode;
+        Signature[] current = signers(installed);
+        return newer && current!=null && current.length>0 && Arrays.equals(current,signers(candidate));
+    }
+
+    private void prepareUpdate(Release release, int request) {
+        File apk = UpdateProvider.apk(this);
+        File part = null;
+        String failure = "failed";
         try {
-            if (connection.getResponseCode()!=200) throw new IOException();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try (InputStream stream = connection.getInputStream()) {
-                byte[] buffer = new byte[4096];
-                int n;
-                while ((n=stream.read(buffer))!=-1) {
-                    if (out.size()+n>256*1024) throw new IOException();
-                    out.write(buffer,0,n);
-                }
+            if (generation!=request) return;
+            if (!release.matches(apk)) {
+                part = File.createTempFile("yueji-", ".apk", getCacheDir());
+                release.download(part, new Release.Progress() {
+                    int last = -1;
+                    public void report(int percent) throws InterruptedIOException {
+                        if (generation!=request) throw new InterruptedIOException();
+                        if (last==percent) return;
+                        last = percent;
+                        runOnUiThread(() -> {
+                            if (generation==request) web.evaluateJavascript("updateProgress("+percent+")",null);
+                        });
+                    }
+                });
             }
-            JSONObject release = new JSONObject(out.toString("UTF-8"));
-            String tag = release.getString("tag_name");
-            if (release.getBoolean("draft") || release.getBoolean("prerelease")
-                    || !tag.startsWith("v") || !validVersion(tag.substring(1))) throw new IOException();
-            String v = tag.substring(1);
-            JSONArray assets = release.getJSONArray("assets");
-            for (int i=0; i<assets.length(); i++) {
-                JSONObject asset = assets.getJSONObject(i);
-                if (apkUrl(v).equals(asset.optString("browser_download_url"))
-                        && "uploaded".equals(asset.optString("state")) && asset.optLong("size")>0) return v;
+            runOnUiThread(() -> { if (generation==request) updateStatus("verifying"); });
+            failure = "invalid";
+            File candidate = part==null ? apk : part;
+            if ((part!=null && !release.matches(part)) || !validUpgrade(candidate, release)) {
+                throw new IOException();
             }
-            throw new IOException();
+            if (generation!=request) return;
+            failure = "failed";
+            if (part!=null && !part.renameTo(apk)) throw new IOException();
+            runOnUiThread(() -> {
+                if (generation!=request || available!=release || isDestroyed()) return;
+                try {
+                    if (!getPackageManager().canRequestPackageInstalls()) {
+                        updateStatus("permission");
+                        return;
+                    }
+                    updateStatus("ready");
+                    if (resumed && !isFinishing()) {
+                        Intent install = new Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(UpdateProvider.URI,UpdateProvider.TYPE)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(install);
+                    }
+                } catch (RuntimeException e) { updateStatus("blocked"); }
+            });
+        } catch (Exception e) {
+            String state = failure;
+            runOnUiThread(() -> { if (generation==request) updateStatus(state); });
         } finally {
-            connection.disconnect();
+            if (part!=null) part.delete();
         }
     }
 
@@ -245,6 +311,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if (request==ALLOW_INSTALL) {
+            updateStatus(getPackageManager().canRequestPackageInstalls() ? "authorized" : "permission");
+            return;
+        }
         final byte[] bytes = pending;
         pending = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
@@ -275,12 +345,18 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (web != null) web.evaluateJavascript("window.refreshDay && refreshDay()",null);
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.back ? back() : Ledger.closeApp()",null);
     }
     @Override protected void onDestroy() {
+        generation++;
         updates.shutdownNow();
         io.shutdown();
         web.destroy();

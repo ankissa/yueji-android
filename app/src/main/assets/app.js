@@ -64,7 +64,7 @@ function haptic(type){
   try { native.haptic(type); } catch(e) { /* Feedback is optional. */ }
 }
 const currentVersion=native && native.version ? native.version() : '';
-let checking=false,latest='',dismissed=false;
+let checking=false,latest='',dismissed=false,releaseNotes='',apkSize=0;
 function isNewer(version,current){
   const valid=/^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
   if(!valid.test(version)||!valid.test(current))return false;
@@ -77,12 +77,12 @@ function updateControls(){
   const notice=$('updateNotice');
   if(notice){
     notice.hidden=!newer||dismissed||checking;
-    notice.innerHTML=notice.hidden?'':`<b>发现月记 v${latest}</b>${btn('download','下载更新','pill')}${btn('later',icon('close'),'square','稍后再说')}`;
+    notice.innerHTML=notice.hidden?'':`<b>发现月记 v${latest}</b>${btn('viewUpdate','查看更新','pill')}${btn('later',icon('close'),'square','稍后再说')}`;
   }
   if(!$('updates'))return;
   const status=checking?'正在检查更新…':!latest||!currentVersion?'暂时无法检查更新':
     newer?'发现新版本 v'+latest:'已是最新版本';
-  const extra=newer?btn('download','下载更新','pill'):!latest?btn('releases','发布页','pill'):'';
+  const extra=newer?btn('viewUpdate','查看更新','pill'):!latest?btn('releases','发布页','pill'):'';
   $('updates').innerHTML=`<div class="row"><span>${status}</span>${checking?'':btn('checkUpdate','检查更新','link')}</div>
     ${checking?'':extra}<small>每天首次启动时检查 GitHub，账本仅保存在本机。</small>`;
 }
@@ -92,10 +92,51 @@ function checkUpdate(manual){
   updateControls();
   try { native.checkUpdate(manual); } catch(e) { updateChecked(''); }
 }
-function updateChecked(version){
+function updateChecked(version,notes='',size=0,announce=false){
   checking=false;
+  if(version!==latest) dismissed=false;
   latest=version;
+  releaseNotes=notes;
+  apkSize=size;
   updateControls();
+  if(announce && !document.hidden && (page===3 || (page===0 && !searching))) viewUpdate();
+}
+function viewUpdate(){
+  if(checking || !isNewer(latest,currentVersion) || !$('overlay').hidden) return;
+  const size=apkSize<1048576?Math.ceil(apkSize/1024)+' KB':(apkSize/1048576).toFixed(1)+' MB';
+  openSheet('发现新版本',`<div class="row releaseVersion"><b>月记 v${latest}</b><small>${size}</small></div>
+    <p class="releaseNotes">${esc(releaseNotes.trim() || '本次更新暂无说明。')}</p>
+    <div id="updateAction" aria-live="polite"></div>`);
+  updateStatus('new');
+}
+function startDownload(){
+  if(!$('updateAction') || $('downloadBar')) return;
+  $('updateAction').innerHTML=`<div class="row">正在下载<span id="downloadPercent">0%</span></div>
+    <progress id="downloadBar" max="100" value="0" aria-label="下载进度"></progress>${btn('close','取消下载','link')}`;
+  try { native.downloadUpdate(latest); } catch(e) { updateStatus('failed'); }
+}
+function updateProgress(percent){
+  if(!$('downloadBar')) return;
+  $('downloadBar').value=percent;
+  $('downloadPercent').textContent=percent+'%';
+}
+function updateStatus(state){
+  const box=$('updateAction');
+  if(!box) return;
+  if(state==='authorized') return startDownload();
+  const states={
+    new:['下载后会校验安装包，再由你确认安装。','立即更新'],
+    verifying:['正在校验安装包…'],
+    permission:['请在系统设置中允许月记安装应用。授权后返回月记，继续安装。','去授权','authorize'],
+    ready:['安装包已校验。请在系统安装窗口确认，取消后可再次安装。','继续安装'],
+    blocked:['无法打开安装窗口，请检查系统安装权限，或从发布页下载安装。','重试'],
+    failed:['下载未完成，请检查网络和剩余空间后重试。','重新下载'],
+    invalid:['安装包校验失败，已停止安装。请重新检查更新。','重新检查','recheck']
+  };
+  const [message,label,action='download']=states[state];
+  const fallback=['failed','invalid','blocked'].includes(state);
+  box.innerHTML=`<div class="hint ${fallback?'red':''}">${message}</div>`+
+    (label?btn(action,label,'primary'):'')+(fallback?btn('releases','打开 GitHub 发布页','link'):btn('close','稍后再说','link'));
 }
 function notify(text) {
   $('toast').textContent=text;
@@ -110,6 +151,7 @@ function openSheet(title,html) {
   $('sheet').scrollTop=0;
 }
 function closeSheet(){
+  if($('updateAction')) native.cancelUpdate();
   $('overlay').hidden=true;
   $('sheet').innerHTML='';
   document.body.classList.remove('lock');
@@ -322,7 +364,11 @@ function action(a,b){
   }
   if(a==='checkUpdate') return checkUpdate(true);
   if(a==='later'){dismissed=true;return updateControls();}
-  if(a==='download'||a==='releases') return native.openRelease(a==='download');
+  if(a==='viewUpdate') return viewUpdate();
+  if(a==='download') return startDownload();
+  if(a==='authorize') return native.authorizeUpdate();
+  if(a==='recheck'){closeSheet();return checkUpdate(true);}
+  if(a==='releases') return native.openRelease();
   if(a==='close') return closeSheet();
   if(a==='today') return changeMonth(day.slice(0,7));
   if(a==='prev'||a==='next') return changeMonth(Book.shift(month,a==='prev'?-1:1));

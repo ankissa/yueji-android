@@ -97,6 +97,9 @@ nav .active{font-weight:700}
 #updates .link{margin:0 0 0 8px;flex:none}
 #updates .pill{margin:4px 0 8px}
 #updates small{display:block;margin-top:4px;line-height:1.6}
+.releaseVersion{margin-top:12px;color:var(--jade);font-size:18px}
+.releaseNotes{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;color:var(--secondary);max-height:34vh;overflow:auto;margin:12px 0 18px}
+#downloadBar{display:block;width:100%;margin-top:10px;accent-color:var(--jade)}
 .red{color:var(--danger)}
 .danger{background:#b33931}
 .center{text-align:center}

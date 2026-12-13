@@ -12,7 +12,7 @@
 
 外观和震动设置只保存在当前设备的应用或浏览器中，不随账本备份和恢复。安卓遵循系统触感设置，手感因设备而异。网页版仅使用标准震动接口，iPhone Safari 等不支持的浏览器会隐藏震动开关。
 
-## iPhone 网页试用版 v1.2.3
+## iPhone 网页试用版 v1.3.0
 
 用 Safari 打开 [月记 PWA](https://ankissa.github.io/yueji-android/)，点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」选项，请保持开启。**先从主屏幕图标打开，再开始记账或导入备份**。首次打开请联网，在「我的」看到「可离线使用」后即可断网试用。联网打开会检查网页更新，新版下载完后关闭所有月记窗口再打开即可。
 
@@ -37,9 +37,13 @@ GitHub Pages 托管静态资源，访问和更新会向 GitHub 请求网页文�
 
 ## 安装与更新
 
-如果还在使用 v1.0.0 或 v1.1.0，请先从上方链接下载最新 APK，直接覆盖安装。建议提前在「我的」导出 JSON 备份，切勿卸载旧版。
+从 v1.2.3 或更早版本升级时，请先用旧版的下载入口或上方链接获取正式 APK，直接覆盖安装。建议提前在「我的」导出 JSON 备份，切勿卸载旧版。
 
-从 v1.2.0 起，每天首次启动时自动检查一次更新。发现新版后，明细页上方会出现「下载更新」。也可随时在「我的」点「检查更新」。点击下载后由浏览器打开 GitHub 上的安装包，下载完成后打开 APK 并按系统提示确认安装。
+从 v1.3.0 起，安卓支持应用内更新。每天首次启动时自动检查一次，也可以在「我的」点「检查更新」。记账时不会弹窗打断输入，稍后可在明细页上方点「查看更新」。
+
+1. 查看版本、更新说明和大小，点「立即更新」。月记在应用内下载正式 APK，显示进度，关闭弹窗可取消下载。
+2. 月记核对文件大小、SHA-256、包名、版本和签名。若系统要求授权，点「去授权」，允许月记安装应用后返回。已下载的安装包可在缓存保留期间重新校验使用。
+3. 在安卓系统安装窗口确认更新。如取消，可回到月记点「继续安装」。下载失败可重试或手动打开发布页。网页试用版继续通过浏览器更新，无需安装 APK。
 
 <img src="docs/home.png" width="30%" alt="明细"> <img src="docs/editor.png" width="30%" alt="记一笔"> <img src="docs/stats.png" width="30%" alt="统计">
 
@@ -54,7 +58,7 @@ GitHub Pages 托管静态资源，访问和更新会向 GitHub 请求网页文�
 
 ## 数据与备份
 
-应用的联网权限仅用于向 GitHub 查询公开的最新正式版信息，不上传账目、备注、预算或备份。GitHub 会收到常规网络请求信息。检查失败不影响离线记账，当天可手动重试。
+安卓应用仅在检查更新及下载更新时访问 GitHub 和它的附件分发服务，不上传账目、备注、预算或备份。GitHub 会收到常规网络请求信息。检查失败不影响离线记账，当天可手动重试。安装应用权限仅用于请求系统安装月记更新。
 
 账目以整数分计算，保存在本机应用私有目录的 JSON 文件中。单个账本上限为 8 MiB，没有额外的应用层加密。卸载或清除应用数据会移除本机账本。
 
@@ -73,7 +77,14 @@ node tests/model.test.js
 
 本地测试包输出至 `out/Yueji-debug.apk`。正式签名时在环境变量 `YUEJI_STORE_PASS` 中提供口令，运行 `./build.ps1 -Keystore <仓库外的密钥库路径> -Alias <别名>`。自行编译的签名与发布版不同，切换前请导出备份。
 
-安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查版本提示与交互，运行 `node tests/haptics.test.js` 检查触感的触发条件、开关和保存失败处理，运行 `node tests/theme.test.js` 检查设置页返回、主题切换和偏好保存。浏览器测试使用模拟原生接口，震动手感、系统栏配色、系统触感开关、浏览器下载交接及系统文件选择器需要在安卓真机验证。
+安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查更新弹窗、进度、取消、重试和授权交互，运行 `node tests/haptics.test.js` 检查触感的触发条件、开关和保存失败处理，运行 `node tests/theme.test.js` 检查设置页返回、主题切换和偏好保存。浏览器测试使用模拟原生接口，安装授权、系统安装器、震动手感、系统栏配色和文件选择器需要在安卓真机验证。
+
+在桌面 JDK 上测试下载逻辑时，将 Maven 的 `org.json:json:20250517` 放在 `out/json-20250517.jar`。以下测试默认离线，在最后一条命令末尾追加预期的最新版本号（如 `1.3.0`）可实测下载和校验。正式 APK 使用 Android 自带的 JSON 库。
+
+```powershell
+javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests app/src/main/java/io/github/ankissa/yueji/Release.java tests/ReleaseTest.java
+java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.ReleaseTest
+```
 
 ### PWA 构建与测试
 
