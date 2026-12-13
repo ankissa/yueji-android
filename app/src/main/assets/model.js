@@ -1,0 +1,73 @@
+'use strict';
+const Book = (() => {
+  const pad = x => String(x).padStart(2,'0');
+  const today = (d = new Date()) => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+  const days = m => new Date(+m.slice(0,4),+m.slice(5),0).getDate();
+  const monthOK = m => typeof m==='string' && /^(19|20|21)\d\d-(0[1-9]|1[0-2])$/.test(m);
+  const validDate = d => typeof d==='string' && d.length===10 && monthOK(d.slice(0,7))
+    && /^-\d\d$/.test(d.slice(7)) && +d.slice(8)>0 && +d.slice(8)<=days(d.slice(0,7));
+  const shift = (m,n) => today(new Date(+m.slice(0,4),+m.slice(5)-1+n,1)).slice(0,7);
+  const amountOK = v => Number.isSafeInteger(v) && v>=1 && v<=9999999999;
+  function cents(s) {
+    if (!/^\d{1,8}(\.\d{1,2})?$/.test(s)) return 0;
+    const parts=s.split('.');
+    return +parts[0]*100 + Number(((parts[1]||'')+'00').slice(0,2));
+  }
+  const empty = () => ({version:1,rows:[],budgets:{}});
+  function parse(raw) {
+    const b=JSON.parse(raw);
+    if (!b || b.version!==1 || !Array.isArray(b.rows) || !b.budgets ||
+        Array.isArray(b.budgets) || typeof b.budgets!=='object') throw Error('format');
+    const out=empty();
+    for (const m of Object.keys(b.budgets)) {
+      if (!monthOK(m) || !amountOK(b.budgets[m])) throw Error('budget');
+      out.budgets[m]=b.budgets[m];
+    }
+    for (const {date,kind,cat,amount,note} of b.rows) {
+      if (!validDate(date) || !['in','out'].includes(kind) || !amountOK(amount)
+        || typeof note!=='string' || note.length>100 || typeof cat!=='string'
+        || !cat.trim() || cat.length>12) throw Error('row');
+      out.rows.push({date,kind,cat,amount,note});
+    }
+    return out;
+  }
+  function stats(book,m) {
+    let income=0, cost=0;
+    const daily=Array(days(m)).fill(0), groups=new Map(), rows=[];
+    book.rows.forEach((r,id)=>{
+      if (!r.date.startsWith(m+'-')) return;
+      rows.push({...r,id});
+      if (r.kind==='in') income+=r.amount;
+      else {
+        cost+=r.amount;
+        daily[Number(r.date.slice(8))-1]+=r.amount;
+        groups.set(r.cat,(groups.get(r.cat)||0)+r.amount);
+      }
+    });
+    rows.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+    return {income,cost,rows,daily,groups:Array.from(groups).sort((a,b)=>b[1]-a[1])};
+  }
+  // Least-squares line on cumulative expenses for days 1..t, in cents.
+  function forecast(daily,t,budget,price=0) {
+    const n=daily.length, mid=(t+1)/2;
+    let spent=0,sum=0,xy=0,xx=0;
+    for (let x=1;x<=t;x++) {
+      spent+=daily[x-1];
+      sum+=spent;
+      xy+=(x-mid)*spent;
+      xx+=(x-mid)*(x-mid);
+    }
+    const avg=t ? Math.round(spent*n/t) : 0;
+    const fit=t===n ? spent : t<=1 ? avg : Math.max(spent,Math.round(sum/t+xy/xx*(n-mid)));
+    const remain=budget-spent-price;
+    return {spent,avg:avg+price,fit:fit+price,remain,per:n===t?0:Math.max(0,Math.round(remain/(n-t)))};
+  }
+  function csv(b) {
+    const cell=s=>'"'+(/^[\s]*[=+\-@]/.test(s)?"'":"")+s.replace(/"/g,'""')+'"';
+    return '\ufeff日期,类型,类别,金额,备注\r\n'+b.rows.map(r=>
+      [r.date,r.kind==='in'?'收入':'支出',cell(r.cat),(r.amount/100).toFixed(2),cell(r.note)].join(',')
+    ).join('\r\n');
+  }
+  return {today,days,monthOK,validDate,shift,cents,empty,parse,stats,forecast,csv};
+})();
+if (typeof module!=='undefined') module.exports=Book;

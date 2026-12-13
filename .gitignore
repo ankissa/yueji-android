@@ -1,0 +1,13 @@
+/out/
+/build/
+*.jks
+*.keystore
+*.apk
+*.idsig
+*.p12
+*.mat
+*.json
+*.csv
+*.env
+local.properties
+.idea/

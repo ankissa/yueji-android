@@ -1,0 +1,94 @@
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--ink:#183731;--muted:#687975;--jade:#0c7560;--line:#edf0ec}
+[hidden]{display:none!important}
+body{margin:0;background:#f5f6f2;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body.lock{overflow:hidden}
+button,input{font:inherit;color:inherit;border:none;min-width:0}
+button{cursor:pointer;background:none;display:inline-flex;align-items:center;justify-content:center;padding:0;gap:5px;min-height:40px}
+button:active{opacity:.65}
+svg:not(.art):not(.ring svg){width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+main,nav,#sheet{max-width:600px;margin:auto}
+main{padding:10px 18px 114px}
+.row,.pair,.numbers,.budgetline,.entry,header strong,.switch{display:flex;align-items:center}
+.row,.pair,.budgetline{justify-content:space-between}
+header{height:58px;margin-bottom:10px}
+header strong{font-size:20px;letter-spacing:1px;gap:6px;color:#105e50}
+header strong svg{color:var(--jade)}
+.switch{font-size:15px;font-weight:600}
+.switch svg{max-width:16px}
+.square{width:36px}
+.pill,.link{color:var(--jade);font-weight:600;font-size:14px}
+.pill{background:#e1efe7;border-radius:20px;min-height:34px;padding:0 12px}
+.pill svg{max-width:15px}
+.hero{position:relative;border-radius:24px;background:linear-gradient(125deg,#074e48,#136c60 74%);overflow:hidden;color:white;box-shadow:0 8px 18px #0b564315}
+.art{position:absolute;right:0;top:0;width:55%;max-width:210px}
+.front{position:relative;padding:21px 21px 5px}
+.fine,.numbers,.budgetline{font-size:13px;color:#d0e9e0}
+.big{font-size:clamp(29px,9vw,40px);font-weight:650;letter-spacing:-.8px;overflow-wrap:anywhere}
+.numbers{display:flex;align-items:baseline;gap:24px;margin:7px 0 18px;flex-wrap:wrap;row-gap:4px}
+.numbers b{font-size:15px;color:#fff;margin-left:3px}
+.budgetline{width:100%;border-top:1px solid #ffffff29;min-height:47px;gap:10px}
+.budgetline i,.budgetline em{height:5px;border-radius:5px;background:#ffffff33;display:block}
+.budgetline i{flex:1}
+.budgetline em{background:#ffda90}
+.budgetline svg{max-width:16px}
+h2,h3,p{margin:0}
+h2{font-size:18px;letter-spacing:.3px}
+h3{font-size:17px}
+small,p,.day,label{font-size:13px;color:var(--muted);font-weight:400}
+p{margin:8px 0;line-height:1.75}
+.heading{margin:19px 0 5px}
+.heading small{margin-left:5px}
+.blank{text-align:center;padding:clamp(25px,7vh,74px) 0 20px}
+.stamp{border-radius:27px;margin:0 auto 18px;width:74px;height:74px;background:#e1eee4;color:#32846e;display:grid;place-items:center;transform:rotate(-6deg)}
+.stamp svg{min-width:36px;min-height:36px}
+.blank p{margin:6px 0 0}
+.primary,.fab{color:white;background:var(--jade);font-weight:600}
+.primary{width:100%;min-height:49px;font-size:16px;border-radius:15px;margin-top:18px}
+.compact{width:auto;padding:0 29px;min-height:43px;border-radius:26px}
+.card{background:white;border-radius:21px;padding:19px;margin-bottom:14px;box-shadow:0 1px 4px #22342705}
+.group{padding:0 15px}
+.day{padding:8px 2px}
+.entry{width:100%;gap:12px;text-align:left;padding:14px 0;min-height:59px}
+.entry+.entry,.pair{border-top:1px solid var(--line)}
+.entry span{flex:1;overflow-wrap:anywhere;font-weight:500}
+.entry small{display:block;margin-top:1px}
+.entry b{font-size:16px;font-weight:600}
+.badge{height:39px;width:39px;flex:none;border-radius:14px;display:grid;place-items:center}
+.green,.active{color:var(--jade)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:space-around;height:75px;background:white;border-top:1px solid #e9eee9;border-radius:25px 25px 0 0;box-shadow:0 -4px 20px #1b422906;color:var(--muted);padding:0 5px}
+nav button{flex:1;flex-direction:column;font-size:12px;min-height:60px}
+nav .active{font-weight:700}
+.fab{border-radius:50%;max-width:56px;min-height:56px;margin-top:-21px;box-shadow:0 6px 12px #0b624a33;border:3px solid white}
+.fab svg{min-width:28px;min-height:28px}
+.pair{min-height:48px;gap:10px;padding:9px 0;font-size:14px;overflow-wrap:anywhere}
+.pair span{color:#516460}
+.pair b{font-weight:600}
+.card h2{margin-bottom:7px}
+.card .row h2{margin:0}
+.hint{color:#107060;background:#edf6ef;padding:10px;border-radius:10px;font-size:14px}
+.red{color:#b33931}
+.danger{background:#b33931}
+.center{text-align:center}
+.link{display:flex;margin:8px auto}
+.ring{position:relative;margin:14px auto 20px;width:165px;height:165px}
+.ring svg{transform:rotate(-90deg);width:100%;height:100%}
+.ring div{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center}
+.ring b{font-size:16px;max-width:127px;overflow-wrap:anywhere;text-align:center}
+.dot{display:inline-block;width:9px;height:9px;border-radius:4px;margin-right:8px}
+.bars{display:flex;height:100px;margin:22px 0 5px}
+.bar{flex:1;height:100%;align-items:flex-end}
+.bar i{background:#49a48a;border-radius:6px;width:65%}
+#overlay{position:fixed;inset:0;z-index:2;background:#0b272566;display:flex;align-items:flex-end}
+#sheet{width:100%;margin:0 auto;max-height:96%;overflow:auto;border-radius:26px 26px 0 0;background:white;padding:16px 21px 24px}
+#toast{position:fixed;bottom:18%;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;border-radius:15px;padding:12px 18px;background:#183731;color:white;z-index:5;font-size:14px;pointer-events:none}
+input{display:block;background:#f4f6f3;color:var(--ink);width:100%;height:46px;border-radius:12px;padding:0 12px;margin-top:5px;font-size:16px}
+input:focus{outline:2px solid #509e82}
+label{display:block;margin-top:12px;min-width:0}
+.formrow{display:grid;grid-template-columns:4fr 6fr;gap:10px}
+#amount{font-size:28px;font-weight:600;height:55px}
+#kinds,#categories{display:grid;gap:7px;margin-top:14px;grid-template-columns:1fr 1fr}
+#categories{grid-template-columns:repeat(4,1fr);font-size:14px}
+#kinds button,#categories button{border-radius:12px;background:#f4f6f3}
+#kinds .active,#categories .active{background:#d9efe3;color:#085b48;font-weight:650}
+@media(max-width:365px){main{padding-left:12px;padding-right:12px}header strong{font-size:17px;gap:2px}.square{width:30px}.switch{font-size:14px}.pill{padding:0 9px}.front{padding:18px 16px 4px}.numbers{gap:10px}.entry{gap:7px}#sheet{padding:11px 15px 20px}}

@@ -1,0 +1,261 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const icons={
+  list:'M5 3h14v18l-3-2-4 2-4-2-3 2z M9 8h6m-6 5h4',
+  chart:'M3 20V11h4v9z M10 20V4h4v16z M17 20V8h4v12z',
+  wallet:'M20 8H5a2 2 0 0 1 0-4h13v4 M3 6v12q0 2 2 2h15V8m0 4h-5v4h5',
+  me:'M4 21a8 7 0 0 1 16 0 M12 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
+  plus:'M12 5v14M5 12h14',next:'M9 6l6 6-6 6',prev:'M15 6l-6 6 6 6',
+  close:'M6 6l12 12M6 18L18 6',search:'M18 11a7 7 0 1 1-14 0a7 7 0 1 1 14 0m-2 5 5 5',
+  cal:'M4 6h16v15H4zM4 10h16M8 3v5m8-5v5',down:'M6 9l6 6 6-6',
+  logo:'M3 11q4 0 9 3q5-3 9-3v8q-4 0-9 3q-5-3-9-3z M6 8a6 6 0 0 1 12 0M12 14v7',
+  send:'M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5',get:'M4 15v5h16v-5M12 3v13m-5-5 5 5 5-5',
+  edit:'M4 16l12-12 4 4L8 20H4z M13 7l4 4',cup:'M4 6h13v8q0 5-5 5H9q-5 0-5-5z M17 8h2a3 3 0 0 1 0 6h-2M3 22h16',
+  bag:'M5 8h14l2 13H3zM9 10V6a3 3 0 0 1 6 0v4',
+  car:'M4 18v2m16-2v2M3 11h18v6H3zM4 11l3-6h10l3 6M6 14h2m8 0h2',
+  home:'M3 11l9-8 9 8m-16-2v12h14V9m-9 12v-7h4v7',
+  tag:'M3 3h9l10 10-9 9L3 12z M8 8h.1',heart:'M12 21L4 13C-3 4 8 1 12 7C16 1 27 4 20 13Z',
+  play:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M10 8l6 4-6 4z'
+};
+const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[k]||icons.tag}"/></svg>`;
+const cats={out:['餐饮','交通','购物','住房','学习','娱乐','医疗','其他'],in:['生活费','工资','兼职','奖金','退款','其他']};
+const tones=['#137867','#E8A354','#6C86B7','#D47866','#89A35B','#A382B4','#4896A9','#AD9263'];
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const money=c=>(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const monthName=m=>`${m.slice(0,4)} 年 ${Number(m.slice(5))} 月`;
+const btn=(act,label,cls='',aria='')=>`<button type="button" data-act="${act}" class="${cls}" ${aria?'aria-label="'+aria+'"':''}>${label}</button>`;
+const pair=(k,v)=>`<div class="pair"><span>${k}</span><b>${v}</b></div>`;
+const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="${esc(value)}" ${attrs}></label>`;
+let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
+let editing=-1,kind='out',timer,restoreData=null, shown=80;
+const native=window.Ledger;
+function notify(text) {
+  $('toast').textContent=text;
+  $('toast').hidden=false;
+  clearTimeout(timer);
+  timer=setTimeout(()=>$('toast').hidden=true,2300);
+}
+function openSheet(title,html) {
+  $('sheet').innerHTML=`<div class="row"><h2>${title}</h2>${btn('close',icon('close'),'square','关闭')}</div>`+html;
+  $('overlay').hidden=false;
+  document.body.classList.add('lock');
+  $('sheet').scrollTop=0;
+}
+function closeSheet(){
+  $('overlay').hidden=true;
+  $('sheet').innerHTML='';
+  document.body.classList.remove('lock');
+  restoreData=null;
+}
+function save(next,msg,target=month) {
+  try {
+    const raw=JSON.stringify(next);
+    Book.parse(raw);
+    if (!native.write(raw)) throw Error();
+  } catch(e) {notify('未保存，请检查剩余空间和账本大小');return;}
+  data=next;
+  if(month!==target) price=0;
+  month=target;
+  closeSheet();
+  query=''; searching=false;
+  render();
+  notify(msg);
+}
+function changeMonth(m) {
+  if(!Book.monthOK(m)) return notify('请选择 1900 至 2199 年的月份');
+  month=m; query=''; searching=false; price=0; shown=80;
+  closeSheet(); render(); window.scrollTo(0,0);
+}
+function refreshDay(){
+  const now=Book.today();
+  if (now===day || !$('overlay').hidden || !data) return;
+  const follow=month===day.slice(0,7);
+  day=now;
+  if(follow) changeMonth(day.slice(0,7)); else render();
+}
+function header() {
+  return `<header class="row"><strong>${icon('logo')} 月记</strong>
+  ${page===3?'<small>本地账本</small>':`<div class="switch">${btn('prev',icon('prev'),'square','上个月')}${btn('month',monthName(month)+icon('down'))}${btn('next',icon('next'),'square','下个月')}</div>`}
+  ${page===3?'':btn('today','本月','pill')}</header>`;
+}
+const art=`<svg class="art" viewBox="0 0 200 112" fill="none">
+<circle cx="146" cy="42" r="23" fill="#FFDA90"/>
+<path fill="#33927E" d="M0 100Q55 97 94 63T200 42V112H0Z"/>
+<path fill="#258570" d="M0 109Q54 61 111 78T200 56V112H0Z"/>
+<path fill="#136C60" d="M0 112Q63 109 112 91T200 82V112Z"/>
+<path d="M92 26l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM182 17l1 3 3 1-3 1-1 3-1-3-3-1 3-1z" fill="#FFE7AE"/>
+</svg>`;
+function home() {
+  const budget=data.budgets[month];
+  const total=st.income-st.cost;
+  return `<section class="hero">${art}<div class="front"><div class="fine">月支出 · 元</div><div class="big">${money(st.cost)}</div>
+  <div class="numbers"><span>收入 <b>${money(st.income)}</b></span><span>结余 <b>${money(total)}</b></span></div>
+  ${btn('limit',budget?`<span>预算${st.cost>budget?'超出':'剩余'} ¥${money(Math.abs(budget-st.cost))}</span><i><em style="width:${Math.min(100,100*st.cost/budget)}%"></em></i>${icon('next')}`:`<span>为这个月设置预算</span>${icon('next')}`,'budgetline')}</div></section>
+  <div class="row heading"><h2>收支明细 <small>${st.rows.length} 笔</small></h2>${btn('search',icon(searching?'close':'search'),'square',searching?'关闭搜索':'搜索')}</div>
+  ${searching?`<input type="search" id="query" placeholder="搜索本月类别、备注或金额" value="${esc(query)}">`:''}
+  <div id="rows">${transactions()}</div>`;
+}
+function transactions(){
+  const rows=st.rows.filter(r=>[r.cat,r.note,(r.amount/100).toFixed(2)].some(x=>x.toLowerCase().includes(query.toLowerCase())));
+  if(!rows.length) return query?'<div class="blank">没有符合条件的记录</div>':`<div class="blank"><div class="stamp">${icon('logo')}</div><h3>这个月还没有记录</h3><p>从一笔收入或支出开始</p>${btn('add','记一笔','primary compact')}</div>`;
+  let html='',last='';
+  rows.slice(0,shown).forEach(r=>{
+    if(r.date!==last){
+      if(last) html+='</section>';
+      last=r.date;
+      html+=`<div class="day">${r.date===day?'今天 · ':''}${+last.slice(5,7)} 月 ${+last.slice(8)} 日　星期${'日一二三四五六'[new Date(last+'T12:00:00').getDay()]}</div><section class="card group">`;
+    }
+    const income=r.kind==='in', idx=cats.out.indexOf(r.cat);
+    const type=income?'wallet':(['cup','car','bag','home','logo','play','heart'][idx]||'tag');
+    html+=btn('edit'+r.id,`<i class="badge" style="color:${income?tones[0]:tones[idx]||tones[7]};background:${income?tones[0]:tones[idx]||tones[7]}17">${icon(type)}</i>
+    <span>${esc(r.cat)}${r.note?`<small>${esc(r.note)}</small>`:''}</span><b class="${income?'green':''}">${income?'+':'−'}${money(r.amount)}</b>`,'entry');
+  });
+  return html+'</section>'+(shown<rows.length?btn('more','加载更多','link'):'');
+}
+function stats(){
+  const high=Math.max(1,...st.daily);
+  let cumulative=0;
+  const lines=st.groups.map(([name,v],i)=>{
+    const percent=v/st.cost*100, color=tones[i%tones.length];
+    const dash=`<circle cx="56" cy="56" r="46" stroke="${color}" stroke-width="12" fill="none" stroke-dasharray="${percent*2.890265} 290" stroke-dashoffset="${-cumulative*2.890265}"/>`;
+    cumulative+=percent;
+    return [dash,pair(`<i class="dot" style="background:${color}"></i>${esc(name)} <small>${percent.toFixed(1)}%</small>`,money(v))];
+  });
+  return `<section class="card"><h2>支出构成</h2>${lines.length?`<div class="ring"><svg viewBox="0 0 112 112">${lines.map(l=>l[0]).join('')}</svg><div><small>月支出</small><b>${money(st.cost)}</b></div></div>${lines.map(l=>l[1]).join('')}`:'<p>本月还没有支出</p>'}</section>
+  <section class="card"><h2>每日支出</h2><div class="bars">${st.daily.map((v,i)=>btn('bar'+i,`<i style="height:${v?Math.max(3,v/high*100):1}%"></i>`,'bar',`${i+1} 日 ${money(v)} 元`)).join('')}</div>
+  <div class="row"><small>1 日</small><small>点击查看金额</small><small>${st.daily.length} 日</small></div>
+  ${pair('单日最高支出','¥'+money(Math.max(...st.daily)))}${pair('月结余','¥'+money(st.income-st.cost))}</section>
+  <section class="card"><h2>近六个月支出</h2>${Array.from({length:6},(_,i)=>Book.shift(month,-i)).filter(Book.monthOK).map(m=>pair(monthName(m),money(Book.stats(data,m).cost))).join('')}</section>`;
+}
+function plan(){
+  const budget=data.budgets[month]||0, current=day.slice(0,7);
+  const t=month===current?Number(day.slice(8)):month<current?st.daily.length:0;
+  const f=Book.forecast(st.daily,t,budget,price);
+  return `<section class="card"><div class="row"><h2>月度预算</h2>${btn('limit',icon('edit')+(budget?'修改':'设置'),'pill')}</div>
+  ${budget?`<div class="big green">${money(budget)}</div>`:'<p>设置本月可支配的消费额度，按月独立保存。</p>'+btn('limit','设置预算','primary')}
+  ${pair('本月已记支出',money(st.cost))}${budget?pair('整月预算余额',money(budget-st.cost)):''}</section>
+  ${t?`<section class="card"><h2>月底支出预测</h2>${price?'<div class="hint">含模拟购买 ¥'+money(price)+'，未写入账本</div>':' '}<p>截至 ${t} 日 · 剩余 ${st.daily.length-t} 天</p>
+  ${pair('累计支出',money(f.spent))}${pair('日均法',money(f.avg))}${pair('线性拟合',money(f.fit))}
+  ${budget?pair('剩余每天可用',money(f.per))+`<div class="hint ${f.avg>budget?'red':''}">${f.avg>budget?(f.remain<0?'预算已超出':'预计超出预算')+' ¥'+money(f.avg-budget):'按当前日均支出，预计在预算内'}</div>`:''}
+  <p>预测只计入截止日及之前的支出。首日采用日均法，月末显示实际支出。${price?'结果包含下方试算。':''}</p></section>
+  <section class="card"><h2>模拟购买</h2><p>临时试算一笔支出，不会写进账本。</p>
+  ${field('price','商品价格（元）',price?(price/100).toFixed(2):'','inputmode="decimal" placeholder="0.00"')}
+  ${price?pair('试算后预算余额',budget?money(f.remain):'未设预算')+btn('cancelPrice','清除试算','link'):''}
+  ${btn('calc','试算并更新预测','primary')}</section>`:'<section class="card"><h2>月底支出预测</h2><p>进入这个月后就可以查看预测和模拟购买。</p></section>'}`;
+}
+function settings(){
+  return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记 · 1.0.0</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p></section>
+  <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
+  <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
+  <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
+}
+function render(){
+  st=Book.stats(data,month);
+  $('app').innerHTML=header()+[home,stats,plan,settings][page]();
+  $('nav').innerHTML=[['list','明细'],['chart','统计'],['plus','记一笔'],['wallet','预算'],['me','我的']].map(([i,l],j)=>{
+    const n=j>2?j-1:j;
+    return j===2?btn('add',icon('plus'),'fab',l):btn('nav'+n,icon(i)+l,page===n?'active':'');
+  }).join('');
+}
+function categoryButtons(){
+  $('categories').innerHTML=cats[kind].map((s,i)=>btn('cat'+i,s,$('cat').value===s?'active':'')).join('');
+  $('kinds').innerHTML=btn('out','支出',kind==='out'?'active':'')+btn('in','收入',kind==='in'?'active':'');
+}
+function editor(id){
+  editing=id;
+  const r=data.rows[id]||{date:day.startsWith(month)?day:month+'-01',cat:'餐饮',note:'',kind:'out',amount:0};
+  kind=r.kind;
+  openSheet(id<0?'记一笔':'编辑记录',`<div id="kinds"></div>
+  ${field('amount','金额（元）',r.amount?(r.amount/100).toFixed(2):'','inputmode="decimal" placeholder="0.00" maxlength="11"')}
+  <div id="categories"></div><div class="formrow">${field('cat','类别',r.cat,'maxlength="12"')}${field('date','日期',r.date,'type="date" min="1900-01-01" max="2199-12-31"')}</div>
+  ${field('note','备注',r.note,'maxlength="100" placeholder="选填"')}
+  ${btn('save','保存','primary')}${id>=0?btn('delete','删除这笔记录','link red'):''}`);
+  categoryButtons();
+}
+function restoreBook(raw){
+  try {
+    restoreData=Book.parse(raw);
+    openSheet('恢复账本',`<p>用备份中的 ${restoreData.rows.length} 笔记录、${Object.keys(restoreData.budgets).length} 个月预算替换本机全部 ${data.rows.length} 笔记录和预算。建议先备份现有账本。</p>${btn('confirmRestore','确认替换全部数据','primary danger')}${btn('close','取消','link')}`);
+  } catch(e) { notify('无法识别备份，原账本未改动'); }
+}
+function back(){
+  if(!$('overlay').hidden) closeSheet();
+  else if(searching){query='';searching=false;render();}
+  else if(page){page=0;render();window.scrollTo(0,0);}
+  else native.closeApp();
+}
+function action(a,b){
+  if(a==='close') return closeSheet();
+  if(a==='today') return changeMonth(day.slice(0,7));
+  if(a==='prev'||a==='next') return changeMonth(Book.shift(month,a==='prev'?-1:1));
+  if(a==='month') return openSheet('选择月份',field('pick','年月',month,'type="month" min="1900-01" max="2199-12"')+btn('go','查看','primary'));
+  if(a==='go') return changeMonth($('pick').value);
+  if(a.startsWith('nav')){
+    page=Number(a.slice(3)); searching=false;query='';price=0;shown=80;
+    render();window.scrollTo(0,0);return;
+  }
+  if(a==='add') return editor(-1);
+  if(a.startsWith('edit')) return editor(+a.slice(4));
+  if(a.startsWith('bar')){
+    const i=Number(a.slice(3));return notify(`${i+1} 日支出 ¥${money(st.daily[i])}`);
+  }
+  if(a==='in'||a==='out'){
+    if(kind!==a){kind=a;$('cat').value=cats[a][0];categoryButtons();}return;
+  }
+  if(a.startsWith('cat')){$('cat').value=cats[kind][+a.slice(3)];categoryButtons();return;}
+  if(a==='save'){
+    const amount=Book.cents($('amount').value.trim()), date=$('date').value;
+    const cat=$('cat').value.trim(),note=$('note').value.trim();
+    if(!amount) return notify('请输入正金额，整数最多 8 位，小数最多 2 位');
+    if(!cat||!Book.validDate(date)) return notify('请检查类别和日期');
+    const rows=data.rows.slice();
+    rows[editing<0?rows.length:editing]={date,kind,cat,note,amount};
+    const oldPage=page;page=0;
+    save({...data,rows},editing<0?'已记一笔':'已保存修改',date.slice(0,7));
+    if(!$('overlay').hidden)page=oldPage;
+    else window.scrollTo(0,0);
+    return;
+  }
+  if(a==='delete'){openSheet('确认删除这笔记录？',btn('confirmDelete','删除记录','primary danger')+btn('close','取消','link'));return;}
+  if(a==='confirmDelete') return save({...data,rows:data.rows.filter((r,id)=>id!==editing)},'记录已删除');
+  if(a==='search'){searching=!searching;query='';render();if(searching)$('query').focus();return;}
+  if(a==='more'){shown+=80;$('rows').innerHTML=transactions();return;}
+  if(a==='limit'){
+    const amount=data.budgets[month];
+    return openSheet(monthName(month)+'预算',field('budget','预算金额（元）',amount?(amount/100).toFixed(2):'','inputmode="decimal" placeholder="0.00"')+btn('budgetSave','保存预算','primary')+(amount?btn('unset','取消本月预算','link'):''));
+  }
+  if(a==='budgetSave'||a==='unset'){
+    const budgets={...data.budgets},v=Book.cents($('budget').value.trim());
+    if(a==='unset') delete budgets[month];
+    else if(!v) return notify('请填写有效的正金额');
+    else budgets[month]=v;
+    return save({...data,budgets},'预算已更新');
+  }
+  if(a==='calc'||a==='cancelPrice'){
+    const value=Book.cents($('price').value.trim());
+    if(!value && a==='calc')return notify('请填写有效的商品价格');
+    price=a==='calc'?value:0;render();window.scrollTo(0,0);return;
+  }
+  if(a==='backup') return native.backup(JSON.stringify(data),false);
+  if(a==='csv') return native.backup(Book.csv(data),true);
+  if(a==='restore') return native.restore();
+  if(a==='confirmRestore'&&restoreData) return save(restoreData,'已恢复备份');
+}
+document.addEventListener('click',e=>{
+  if(e.target===$('overlay'))return closeSheet();
+  const b=e.target.closest('button[data-act]');
+  if(b)action(b.dataset.act,b);
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='query'){query=e.target.value.trim();shown=80;$('rows').innerHTML=transactions();}
+  if(e.target.id==='cat')categoryButtons();
+});
+try {
+  const raw=native.read();
+  data=raw?Book.parse(raw):Book.empty();
+  render();
+  setInterval(refreshDay,60000);
+} catch(e) {
+  $('app').innerHTML='<section class="card"><h2>账本加载失败</h2><p>请重新启动应用并检查设备存储。请勿卸载或清除数据。</p></section>';
+  $('nav').hidden=true;
+}
