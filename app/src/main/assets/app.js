@@ -1,6 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const icons={
+  backspace:'M3 12l6-8h12v16H9z M12 9l6 6m0-6-6 6',
+  work:'M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0M12 13v3',
+  gift:'M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 9 6-3 12 8c11 1 6-11 0 0',
+  refund:'M9 4L4 9l5 5M4 9h11a5 5 0 0 1 0 10h-4',
   list:'M5 3h14v18l-3-2-4 2-4-2-3 2z M9 8h6m-6 5h4',
   chart:'M3 20V11h4v9z M10 20V4h4v16z M17 20V8h4v12z',
   wallet:'M20 8H5a2 2 0 0 1 0-4h13v4 M3 6v12q0 2 2 2h15V8m0 4h-5v4h5',
@@ -19,6 +23,7 @@ const icons={
 };
 const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[k]||icons.tag}"/></svg>`;
 const cats={out:['餐饮','交通','购物','住房','学习','娱乐','医疗','其他'],in:['生活费','工资','兼职','奖金','退款','其他']};
+const catIcons={out:['cup','car','bag','home','logo','play','heart','tag'],in:['wallet','work','edit','gift','refund','tag']};
 const tones=['#137867','#E8A354','#6C86B7','#D47866','#89A35B','#A382B4','#4896A9','#AD9263'];
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const money=c=>(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -27,7 +32,7 @@ const btn=(act,label,cls='',aria='')=>`<button type="button" data-act="${act}" c
 const pair=(k,v)=>`<div class="pair"><span>${k}</span><b>${v}</b></div>`;
 const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="${esc(value)}" ${attrs}></label>`;
 let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
-let editing=-1,kind='out',timer,restoreData=null, shown=80;
+let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
 function notify(text) {
   $('toast').textContent=text;
@@ -106,7 +111,7 @@ function transactions(){
       html+=`<div class="day">${r.date===day?'今天 · ':''}${+last.slice(5,7)} 月 ${+last.slice(8)} 日　星期${'日一二三四五六'[new Date(last+'T12:00:00').getDay()]}</div><section class="card group">`;
     }
     const income=r.kind==='in', idx=cats.out.indexOf(r.cat);
-    const type=income?'wallet':(['cup','car','bag','home','logo','play','heart'][idx]||'tag');
+    const type=income?'wallet':(catIcons.out[idx]||'tag');
     html+=btn('edit'+r.id,`<i class="badge" style="color:${income?tones[0]:tones[idx]||tones[7]};background:${income?tones[0]:tones[idx]||tones[7]}17">${icon(type)}</i>
     <span>${esc(r.cat)}${r.note?`<small>${esc(r.note)}</small>`:''}</span><b class="${income?'green':''}">${income?'+':'−'}${money(r.amount)}</b>`,'entry');
   });
@@ -144,7 +149,7 @@ function plan(){
   ${btn('calc','试算并更新预测','primary')}</section>`:'<section class="card"><h2>月底支出预测</h2><p>进入这个月后就可以查看预测和模拟购买。</p></section>'}`;
 }
 function settings(){
-  return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记 · 1.0.0</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p></section>
+  return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记 · 1.1.0</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p></section>
   <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
   <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
   <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
@@ -158,19 +163,54 @@ function render(){
   }).join('');
 }
 function categoryButtons(){
-  $('categories').innerHTML=cats[kind].map((s,i)=>btn('cat'+i,s,$('cat').value===s?'active':'')).join('');
+  $('categories').innerHTML=cats[kind].map((s,i)=>btn('cat'+i,icon(catIcons[kind][i])+s,$('cat').value===s?'active':'')).join('');
   $('kinds').innerHTML=btn('out','支出',kind==='out'?'active':'')+btn('in','收入',kind==='in'?'active':'');
+}
+function showAmount(){
+  const {text,total}=calculator.read();
+  const formula=$('formula');
+  const sum=/[+-]/.test(text);
+  formula.textContent=sum ? text.replace(/\+/g,' + ').replace(/-/g,' − ') : '';
+  formula.scrollLeft=formula.scrollWidth;
+  $('amount').textContent=sum ? money(total) : text||'0.00';
+  $('amount').classList.toggle('empty',!text);
+}
+function showDate(){
+  const date=$('date').value;
+  $('dateText').textContent=!date?'日期':date===day?'今天':date.slice(0,4)===day.slice(0,4)?date.slice(5).replace('-','/'):date.replace(/-/g,'/');
+}
+function keypad(date){
+  const digit=k=>btn('key'+k,k);
+  return `<div class="keypad" role="group" aria-label="金额键盘">
+    ${[7,8,9].map(digit).join('')}
+    <label class="dateKey">${icon('cal')}<span id="dateText"></span>
+      <input id="date" aria-label="记账日期" type="date" value="${date}" min="1900-01-01" max="2199-12-31">
+    </label>
+    ${[4,5,6].map(digit).join('')}${btn('key+','+','operator','加')}
+    ${[1,2,3].map(digit).join('')}${btn('key-','−','operator','减')}
+    ${digit('.')}${digit(0)}${btn('keyback',icon('backspace'),'','退格')}${btn('save','完成','done')}
+  </div>`;
 }
 function editor(id){
   editing=id;
   const r=data.rows[id]||{date:day.startsWith(month)?day:month+'-01',cat:'餐饮',note:'',kind:'out',amount:0};
   kind=r.kind;
+  calculator=Book.calculator(r.amount);
   openSheet(id<0?'记一笔':'编辑记录',`<div id="kinds"></div>
-  ${field('amount','金额（元）',r.amount?(r.amount/100).toFixed(2):'','inputmode="decimal" placeholder="0.00" maxlength="11"')}
-  <div id="categories"></div><div class="formrow">${field('cat','类别',r.cat,'maxlength="12"')}${field('date','日期',r.date,'type="date" min="1900-01-01" max="2199-12-31"')}</div>
-  ${field('note','备注',r.note,'maxlength="100" placeholder="选填"')}
-  ${btn('save','保存','primary')}${id>=0?btn('delete','删除这笔记录','link red'):''}`);
+  <div id="categories"></div>
+  <div class="details">
+    <label>${icon('edit')}<input id="cat" aria-label="自定义类别" maxlength="12" placeholder="类别" value="${esc(r.cat)}"></label>
+    <label>备注<input id="note" aria-label="备注" maxlength="100" placeholder="选填" value="${esc(r.note)}"></label>
+  </div>
+  <div class="display">
+    ${btn('keyclear','清空','resetKey','清空金额')}
+    <div><div id="formula"></div><span class="currency">¥</span><output id="amount" aria-label="金额（元）"></output></div>
+  </div>
+  ${keypad(r.date)}`);
+  if(id>=0) $('sheet').querySelector('h2').insertAdjacentHTML('afterend',btn('delete','删除','red'));
   categoryButtons();
+  showDate();
+  showAmount();
 }
 function restoreBook(raw){
   try {
@@ -203,10 +243,17 @@ function action(a,b){
     if(kind!==a){kind=a;$('cat').value=cats[a][0];categoryButtons();}return;
   }
   if(a.startsWith('cat')){$('cat').value=cats[kind][+a.slice(3)];categoryButtons();return;}
+  if(a.startsWith('key')){
+    const warning=calculator.press(a.slice(3));
+    if(warning) notify(warning);
+    else $('toast').hidden=true;
+    showAmount();
+    return;
+  }
   if(a==='save'){
-    const amount=Book.cents($('amount').value.trim()), date=$('date').value;
+    const {total:amount,error}=calculator.read(), date=$('date').value;
     const cat=$('cat').value.trim(),note=$('note').value.trim();
-    if(!amount) return notify('请输入正金额，整数最多 8 位，小数最多 2 位');
+    if(error) return notify(error);
     if(!cat||!Book.validDate(date)) return notify('请检查类别和日期');
     const rows=data.rows.slice();
     rows[editing<0?rows.length:editing]={date,kind,cat,note,amount};
@@ -249,6 +296,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
   if(e.target.id==='query'){query=e.target.value.trim();shown=80;$('rows').innerHTML=transactions();}
   if(e.target.id==='cat')categoryButtons();
+  if(e.target.id==='date')showDate();
 });
 try {
   const raw=native.read();

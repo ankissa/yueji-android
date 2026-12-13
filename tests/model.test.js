@@ -9,6 +9,31 @@ assert(B.validDate('2024-02-29'));
 assert(!B.validDate('2026-02-29'));
 for (const bad of ['0','-2','3.234','1e5','123456789','']) assert.equal(B.cents(bad),0);
 assert.equal(B.cents('3.1'),310);
+function enter(keys,initial=0){
+  const calc=B.calculator(initial);
+  for(const key of keys) calc.press(key);
+  return calc.read();
+}
+assert.deepEqual(enter('12.5+3.25-1'),{text:'12.5+3.25-1',total:1475,error:''});
+assert.equal(enter('.1+.2').total,30);
+assert.equal(enter('1-2+3').total,200);
+assert.equal(enter('20+-3').total,1700);
+assert.equal(enter('5.+.05').total,505);
+assert.equal(enter('0009..4').text,'9.4');
+assert.equal(enter(['3','+','2','back','4']).total,700);
+assert.equal(enter('',3210).total,3210);
+assert.equal(enter('7',3210).total,700);
+assert.equal(enter('-1',3210).total,3110);
+assert.equal(enter(['back','5'],3210).total,3215);
+assert.equal(enter(['clear','.','9'],3210).total,90);
+for (const invalid of ['', '1+', '1-2','0.00','1-1','99999999.99+.01']) assert(enter(invalid).error);
+const max=B.calculator();
+for (const key of '99999999') max.press(key);
+assert(max.press('9'));
+for (const key of '.99') max.press(key);
+assert(max.press('0'));
+assert.deepEqual(max.read(),{text:'99999999.99',total:9999999999,error:''});
+console.log('PASS calculator, editing, decimal precision and amount bounds');
 b.rows.push({date:'2026-12-01',cat:'餐饮',amount:1010,kind:'out',note:'=test'},
   {date:'2026-12-01',cat:'工资',amount:50000,kind:'in',note:''},
   {date:'2026-12-31',cat:'餐饮',amount:2510,kind:'out',note:''},

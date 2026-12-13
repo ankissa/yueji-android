@@ -35,7 +35,8 @@ try {
         $apk="out/Yueji-debug.apk"
     } else {
         if (!$env:YUEJI_STORE_PASS) {throw 'Set YUEJI_STORE_PASS for signing'}
-        $apk="out/Yueji-1.0.0.apk"
+        $version=([xml](Get-Content -Raw -LiteralPath "$src/AndroidManifest.xml")).manifest.versionName
+        $apk="out/Yueji-$version.apk"
     }
     Invoke-BuildStep "java.exe" @('-jar',"$bt/lib/apksigner.jar",'sign','--ks',$Keystore,'--ks-key-alias',$Alias,'--ks-pass','env:YUEJI_STORE_PASS','--v4-signing-enabled','false','--out',$apk,"$dir/aligned.apk")
     Invoke-BuildStep "java.exe" @('-jar',"$bt/lib/apksigner.jar",'verify','--verbose','--print-certs',$apk)

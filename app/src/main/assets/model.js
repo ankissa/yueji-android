@@ -13,6 +13,40 @@ const Book = (() => {
     const parts=s.split('.');
     return +parts[0]*100 + Number(((parts[1]||'')+'00').slice(0,2));
   }
+  // The expression is built only from keypad presses. Keep arithmetic in cents.
+  function calculator(initial=0) {
+    let text=initial ? (initial/100).toFixed(2) : '';
+    let replace=!!initial;
+    function press(key) {
+      const op=/^[+-]$/.test(key);
+      if (key==='clear') text='';
+      else if (key==='back') text=text.slice(0,-1);
+      else if (op) {
+        if (!text) return;
+        text=text.replace(/[+.-]$/, '')+key;
+      } else if (/^[0-9.]$/.test(key)) {
+        if (replace) text='';
+        const start=Math.max(text.lastIndexOf('+'),text.lastIndexOf('-'))+1;
+        const term=text.slice(start);
+        if (key==='.' && term.includes('.')) return;
+        const next=key==='.' ? (term||'0')+'.' : (term==='0'?'':term)+key;
+        if (!/^\d{1,8}(\.\d{0,2})?$/.test(next)) return '每项最多 8 位整数、2 位小数';
+        text=text.slice(0,start)+next;
+      }
+      replace=false;
+    }
+    function read() {
+      const parts=text.split(/([+-])/);
+      let total=0;
+      for (let i=0;i<parts.length;i+=2) {
+        total+=(parts[i-1]==='-'?-1:1)*cents(parts[i].replace(/\.$/,''));
+      }
+      const error=/[+-]$/.test(text) ? '请补全算式或退格' :
+        total<=0 ? '记账金额须大于 0 元' : !amountOK(total) ? '金额不能超过 99,999,999.99 元' : '';
+      return {text,total,error};
+    }
+    return {press,read};
+  }
   const empty = () => ({version:1,rows:[],budgets:{}});
   function parse(raw) {
     const b=JSON.parse(raw);
@@ -68,6 +102,6 @@ const Book = (() => {
       [r.date,r.kind==='in'?'收入':'支出',cell(r.cat),(r.amount/100).toFixed(2),cell(r.note)].join(',')
     ).join('\r\n');
   }
-  return {today,days,monthOK,validDate,shift,cents,empty,parse,stats,forecast,csv};
+  return {today,days,monthOK,validDate,shift,cents,calculator,empty,parse,stats,forecast,csv};
 })();
 if (typeof module!=='undefined') module.exports=Book;
