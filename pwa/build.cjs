@@ -6,9 +6,9 @@ const android = path.resolve(__dirname, '../app/src/main');
 const output = path.resolve(__dirname, '../out/pages');
 const read = file => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const version = read(path.join(android, 'AndroidManifest.xml')).match(/android:versionName="([^"]+)"/)[1];
-if (version !== '1.2.0') throw Error('Review the Android bridge before changing the PWA version');
+if (version !== '1.2.1') throw Error('Review the Android bridge before changing the PWA version');
 
-// Keep v1.2.0 APK sources untouched. Fail the build if the expected call sites change.
+// Keep APK sources untouched. Fail the build if the expected call sites change.
 let app = read(path.join(android, 'assets/app.js'));
 function adapt(before, after) {
   if (app.split(before).length !== 2) throw Error('Unexpected app.js hook: ' + before);
@@ -22,11 +22,16 @@ adapt('    save({...data,rows},', '    await save({...data,rows},');
 adapt('try {\n  const raw=native.read();', '(async () => {\ntry {\n  const raw=await native.read();');
 adapt('if(data)checkUpdate(false);', '})();');
 adapt('function updateControls(){', 'function updateControls(){\n  if(native.showStatus) return native.showStatus();');
+adapt('<section class="card"><h2>数据管理</h2>', '<section class="card" id="backups"><h2>账本备份</h2><div id="backupInfo"></div>');
+adapt('备份全部账目和预算 · JSON', '备份到文件或快捷指令');
+adapt('从 JSON 备份恢复', '从备份文件恢复');
+adapt('数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。',
+  'JSON 含全部账目和预算，CSV 仅供查看。文件未加密，请妥善保管。');
 adapt('请重新启动应用并检查设备存储。请勿卸载或清除数据。','请退出无痕浏览并检查网站存储权限和剩余空间。请勿清除网站数据。');
 new Function(app); // Check syntax before publishing.
 
 const files = new Map();
-for (const file of ['index.html','manifest.webmanifest','web.css','web.js','icon-180.png','icon-192.png','icon-512.png']) {
+for (const file of ['index.html','manifest.webmanifest','web.css','storage.js','web.js','icon-180.png','icon-192.png','icon-512.png']) {
   const source = path.join(__dirname, file);
   files.set(file, file.endsWith('.png') ? fs.readFileSync(source) : read(source));
 }

@@ -28,14 +28,24 @@ async function test(engine, url) {
     const errors = [];
     // Keep tests out of the system share sheet. Verify the file handoff separately.
     await ctx.addInitScript(() => {
-      Object.defineProperty(navigator,'canShare',{value:()=>!!window.testShare});
+      const RealDate = Date;
+      window.Date = class extends RealDate {
+        constructor(...args) {
+          super(...(args.length ? args : [2026,11,10 + (window.testDay || 0),12,30,15]));
+        }
+      };
+      Object.defineProperty(navigator,'canShare',{value:({files})=>window.testShare === 'txt'
+        ? files[0].type === 'text/plain' : !!window.testShare});
       Object.defineProperty(navigator,'share',{value:async ({files})=>{
+        if(window.testShare === 'abort') throw new DOMException('Cancel','AbortError');
+        window.sharedName = files[0].name;
         window.shared = await files[0].text();
       }});
     });
     ctx.on('page', p => p.on('pageerror',e => errors.push(e.message)));
     const p = await ctx.newPage();
     const tap = a => p.locator('[data-act="'+a+'"]').first().click();
+    const web = a => p.locator('[data-web="'+a+'"]').click();
     const saved = () => p.locator('#overlay').waitFor({state:'hidden'});
     const point = name => p.screenshot({path:path.join(root,'..',engine.name()+'-'+name+'.png')});
     await p.goto(url);
@@ -44,9 +54,13 @@ async function test(engine, url) {
     await p.locator('#dismiss').tap();
     await tap('nav3');
     await p.waitForFunction(()=>document.querySelector('#updates')?.textContent.includes('可离线使用'));
-    assert.match(await p.textContent('main'),/1\.2\.0/);
+    assert.match(await p.textContent('main'),/1\.2\.1/);
     assert.doesNotMatch(await p.textContent('main'),/下载更新|APK/);
     await point('settings');
+    await web('guide');
+    assert.match(await p.textContent('#sheet'),/快捷指令输入/);
+    await point('guide');
+    await tap('close');
     await tap('add');
     await p.fill('#note','模拟餐费');
     for(const key of '12.5+3') await tap('key'+key);
@@ -60,6 +74,7 @@ async function test(engine, url) {
     await tap('nav3');
     async function download(a) {
       const [d] = await Promise.all([p.waitForEvent('download'),tap(a)]);
+      if(a==='backup') await tap('close');
       return fs.readFileSync(await d.path(),'utf8');
     }
     const json = await download('backup');
@@ -67,6 +82,8 @@ async function test(engine, url) {
     await tap('backup');
     await p.waitForFunction(()=>window.shared);
     assert.equal(await p.evaluate(()=>window.shared),json);
+    assert.match(await p.evaluate(()=>window.sharedName),/^月记_\d{4}-\d\d-\d\d_\d{6}\.json$/);
+    await tap('close');
     await p.evaluate(()=>window.testShare=false);
     const book = Book.parse(json);
     assert.equal(book.rows[0].amount,1550);
@@ -100,13 +117,58 @@ async function test(engine, url) {
     await p.reload();
     await p.locator('.entry').first().waitFor();
     assert.equal(await p.locator('.entry').count(),2);
+    await tap('nav3');
+    await web('history');
+    await web('previous');
+    await p.locator('[data-act="confirmRestore"]').waitFor();
+    assert.match(await p.textContent('#sheet'),/1 笔记录/);
+    await tap('close');
+    assert.equal(Book.parse(await download('backup')).rows.length,2);
+    await web('history'); await web('previous'); await tap('confirmRestore'); await saved();
+    assert.deepEqual(Book.parse(await download('backup')),book);
+
+    // Cross the reminder boundary and trim old snapshots without waiting seven days.
+    for (let i=1;i<=8;i++) {
+      await p.evaluate(i=>window.testDay=i,i);
+      await tap('add'); await tap('key3'); await tap('save'); await saved();
+      assert.equal(await p.isVisible('#updateNotice'),i>=7);
+    }
+    await tap('nav3'); await web('history');
+    assert.equal(await p.locator('[data-web^="day:"]').count(),7);
+    assert.equal(await p.locator('[data-web="day:2026-12-10"]').count(),0);
+    await point('snapshots');
+    await web('day:2026-12-12');
+    await p.locator('[data-act="confirmRestore"]').waitFor();
+    assert.match(await p.textContent('#sheet'),/2 笔记录/);
+    await tap('close');
+    await p.evaluate(()=>window.testShare='abort');
+    await tap('backup');
+    await saved();
+    assert.match(await p.textContent('#backupInfo'),/尚未确认/);
+    await p.evaluate(()=>window.testShare='txt');
+    await tap('backup');
+    await p.locator('.backupName').waitFor();
+    assert.equal(await p.evaluate(()=>window.sharedName),'月记_2026-12-18_123015.txt');
+    const textBackup = await p.evaluate(()=>window.shared);
+    assert.equal(Book.parse(textBackup).rows.length,9);
+    await web('confirmFile'); await saved();
+    assert.match(await p.textContent('#backupInfo'),/2026-12-18/);
+    await importFile(textBackup);
+    await p.locator('[data-act="confirmRestore"]').waitFor();
+    assert.match(await p.locator('#sheet p').innerText(),/9 笔记录/);
+    await tap('close');
+    await tap('nav0');
+    assert(!await p.isVisible('#updateNotice'));
+    await p.evaluate(()=>window.testDay=15);
+    await tap('nav0');
+    assert(await p.isVisible('#updateNotice'));
     await p.setViewportSize({width:320,height:568});
     for (const a of ['nav0','nav1','nav2','nav3','add']) {
       await tap(a);
       assert(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),a);
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',engine.name(),url,'offline reload, edit, budget, stats, JSON, CSV, stale writes, mobile layout');
+    console.log('PASS',engine.name(),url,'offline reload, edit, budget, stats, JSON, CSV, stale writes, mobile layout, share/cancel, TXT, reminder, snapshots and recovery');
   } finally { await browser.close(); }
 }
 (async () => {

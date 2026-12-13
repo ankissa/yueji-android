@@ -23,3 +23,12 @@ button{touch-action:manipulation}
 #updates strong{color:var(--jade)}
 #updates .row{gap:8px}
 #updates small{margin-top:8px}
+#backupInfo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px}
+#backupInfo .link{margin:0}
+#backupTools{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.backupName{overflow-wrap:anywhere}
+.past{display:flex;justify-content:space-between;width:100%;border-top:1px solid var(--line);min-height:52px;color:var(--jade)}
+.past::after{content:'›';font-size:23px}
+.steps{padding-left:24px;margin:12px 0 16px}
+.steps li{padding-left:4px;line-height:1.65;margin:10px 0}
+.steps li::marker{color:var(--jade);font-weight:700}
