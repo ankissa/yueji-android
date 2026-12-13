@@ -4,6 +4,14 @@
 
 [下载最新正式版和校验文件](https://github.com/ankissa/yueji-android/releases/latest) · [历史版本](https://github.com/ankissa/yueji-android/releases)
 
+## iPhone 网页试用版 v1.2.0
+
+用 Safari 打开 [月记 PWA](https://ankissa.github.io/yueji-android/)，点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」选项，请保持开启。**先从主屏幕图标打开，再开始记账或导入备份**。首次打开请联网，在「我的」看到「可离线使用」后即可断网试用。联网打开会检查网页更新，新版下载完后关闭所有月记窗口再打开即可。
+
+网页账本保存在当前网站的本地数据库中，和安卓版不会自动同步。Safari 标签页与主屏幕应用也可能分别保存数据。换设备或入口时，在原入口的「我的」导出 JSON，再从新入口恢复。恢复会替换全部账目和预算。请避免使用无痕浏览，定期把 JSON 存到「文件」，清除网站数据、移除应用或设备存储不足都可能导致账本丢失。试用时建议先用模拟数据。
+
+GitHub Pages 托管静态资源，访问和更新会向 GitHub 请求网页文件。月记不会上传账目。导出的文件为明文，请勿上传到公开仓库。
+
 ## 安装与更新
 
 如果还在使用 v1.0.0 或 v1.1.0，请先从上方链接下载最新 APK，直接覆盖安装。建议提前在「我的」导出 JSON 备份，切勿卸载旧版。
@@ -43,3 +51,9 @@ node tests/model.test.js
 本地测试包输出至 `out/Yueji-debug.apk`。正式签名时在环境变量 `YUEJI_STORE_PASS` 中提供口令，运行 `./build.ps1 -Keystore <仓库外的密钥库路径> -Alias <别名>`。自行编译的签名与发布版不同，切换前请导出备份。
 
 安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查版本提示与交互。v1.2.0 已通过模型测试、Chrome 移动视口交互检查和 APK 签名、对齐校验。浏览器检查使用模拟原生接口，尚未完成 Android 真机安装、浏览器下载交接及系统文件选择器验证。
+
+### PWA 构建与测试
+
+在仓库根目录运行 `node pwa/build.cjs`，生成独立站点 `out/pages/`。构建复用 Android v1.2.0 的页面逻辑、样式及模型，在构建产物中适配 IndexedDB 异步读写。图标来自 Android 的 `moon.xml`。更新安卓版本后需先核对 PWA 适配及版本检查。推送 `pwa/` 或 Pages 工作流变更到 main 会自动构建并只发布站点目录。
+
+安装 Chrome、playwright-core 及其 WebKit 浏览器后运行 `node tests/pwa.test.js`。测试会在本地临时端口启动站点，使用独立的模拟账本。也可以传入以斜杠结尾的站点网址进行线上验证。系统分享通过模拟接口检查文件内容，iPhone 主屏幕安装和「存储到文件」需要真机验证。

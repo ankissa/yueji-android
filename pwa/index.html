@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#f5f6f2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="月记">
+<title>月记</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="web.css">
+</head>
+<body>
+<aside id="install" hidden>
+  <div><b>先添加到主屏幕，再开始记账</b>
+  <small>在 Safari 点「分享」→「添加到主屏幕」，再从月记图标打开。两个入口的账本可能不互通。</small></div>
+  <button type="button" aria-label="关闭提示" id="dismiss">×</button>
+</aside>
+<main id="app"><p>正在打开本地账本…</p></main>
+<nav id="nav"></nav>
+<div id="overlay" hidden><section id="sheet" role="dialog" aria-modal="true"></section></div>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+<script src="model.js"></script>
+<script src="web.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
