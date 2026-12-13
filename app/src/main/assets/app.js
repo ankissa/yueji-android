@@ -34,6 +34,40 @@ const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="
 let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
 let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
+const currentVersion=native && native.version ? native.version() : '';
+let checking=false,latest='',dismissed=false;
+function isNewer(version,current){
+  const valid=/^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+  if(!valid.test(version)||!valid.test(current))return false;
+  const next=version.split('.').map(Number),now=current.split('.').map(Number);
+  for(let i=0;i<3;i++) if(next[i]!==now[i]) return next[i]>now[i];
+  return false;
+}
+function updateControls(){
+  const newer=isNewer(latest,currentVersion);
+  const notice=$('updateNotice');
+  if(notice){
+    notice.hidden=!newer||dismissed||checking;
+    notice.innerHTML=notice.hidden?'':`<b>发现月记 v${latest}</b>${btn('download','下载更新','pill')}${btn('later',icon('close'),'square','稍后再说')}`;
+  }
+  if(!$('updates'))return;
+  const status=checking?'正在检查更新…':!latest||!currentVersion?'暂时无法检查更新':
+    newer?'发现新版本 v'+latest:'已是最新版本';
+  const extra=newer?btn('download','下载更新','pill'):!latest?btn('releases','发布页','pill'):'';
+  $('updates').innerHTML=`<div class="row"><span>${status}</span>${checking?'':btn('checkUpdate','检查更新','link')}</div>
+    ${checking?'':extra}<small>每天首次启动时检查 GitHub，账本仅保存在本机。</small>`;
+}
+function checkUpdate(manual){
+  if(checking||!native.checkUpdate)return;
+  checking=true;
+  updateControls();
+  try { native.checkUpdate(manual); } catch(e) { updateChecked(''); }
+}
+function updateChecked(version){
+  checking=false;
+  latest=version;
+  updateControls();
+}
 function notify(text) {
   $('toast').textContent=text;
   $('toast').hidden=false;
@@ -149,14 +183,16 @@ function plan(){
   ${btn('calc','试算并更新预测','primary')}</section>`:'<section class="card"><h2>月底支出预测</h2><p>进入这个月后就可以查看预测和模拟购买。</p></section>'}`;
 }
 function settings(){
-  return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记 · 1.1.0</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p></section>
+  return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记${currentVersion?' · '+esc(currentVersion):''}</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p>
+  <div id="updates" aria-live="polite"></div></section>
   <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
   <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
   <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
 }
 function render(){
   st=Book.stats(data,month);
-  $('app').innerHTML=header()+[home,stats,plan,settings][page]();
+  $('app').innerHTML=header()+(page===0?'<div id="updateNotice" role="status" hidden></div>':'')+[home,stats,plan,settings][page]();
+  updateControls();
   $('nav').innerHTML=[['list','明细'],['chart','统计'],['plus','记一笔'],['wallet','预算'],['me','我的']].map(([i,l],j)=>{
     const n=j>2?j-1:j;
     return j===2?btn('add',icon('plus'),'fab',l):btn('nav'+n,icon(i)+l,page===n?'active':'');
@@ -225,6 +261,9 @@ function back(){
   else native.closeApp();
 }
 function action(a,b){
+  if(a==='checkUpdate') return checkUpdate(true);
+  if(a==='later'){dismissed=true;return updateControls();}
+  if(a==='download'||a==='releases') return native.openRelease(a==='download');
   if(a==='close') return closeSheet();
   if(a==='today') return changeMonth(day.slice(0,7));
   if(a==='prev'||a==='next') return changeMonth(Book.shift(month,a==='prev'?-1:1));
@@ -307,3 +346,4 @@ try {
   $('app').innerHTML='<section class="card"><h2>账本加载失败</h2><p>请重新启动应用并检查设备存储。请勿卸载或清除数据。</p></section>';
   $('nav').hidden=true;
 }
+if(data)checkUpdate(false);

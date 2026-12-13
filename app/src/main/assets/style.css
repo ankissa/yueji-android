@@ -67,6 +67,13 @@ nav .active{font-weight:700}
 .card h2{margin-bottom:7px}
 .card .row h2{margin:0}
 .hint{color:#107060;background:#edf6ef;padding:10px;border-radius:10px;font-size:14px}
+#updateNotice{display:flex;align-items:center;gap:4px;padding:6px 5px 6px 14px;margin-bottom:12px;background:#e1efe7;border-radius:16px;color:#105e50;font-size:14px}
+#updateNotice b{flex:1;overflow-wrap:anywhere}
+#updateNotice .pill,#updates .pill{background:var(--jade);color:white}
+#updates{border-top:1px solid var(--line);margin-top:14px;padding-top:8px;font-size:14px}
+#updates .link{margin:0 0 0 8px;flex:none}
+#updates .pill{margin:4px 0 8px}
+#updates small{display:block;margin-top:4px;line-height:1.6}
 .red{color:#b33931}
 .danger{background:#b33931}
 .center{text-align:center}
