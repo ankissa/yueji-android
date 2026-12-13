@@ -3,11 +3,14 @@ package io.github.ankissa.yueji;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.util.AtomicFile;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.WindowInsetsController;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.Toast;
@@ -25,6 +28,8 @@ import javax.net.ssl.HttpsURLConnection;
 public final class MainActivity extends Activity {
     private static final int IMPORT = 1, EXPORT = 2, LIMIT = 8 * 1024 * 1024;
     private WebView web;
+    private FrameLayout frame;
+    private SharedPreferences preferences;
     private AtomicFile book;
     private byte[] pending;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -36,8 +41,8 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         book = new AtomicFile(new File(getFilesDir(), "ledger.json"));
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(Color.rgb(245,246,242));
+        preferences = getSharedPreferences("preferences", MODE_PRIVATE);
+        frame = new FrameLayout(this);
         web = new WebView(this);
         frame.addView(web);
         if (android.os.Build.VERSION.SDK_INT >= 35) {
@@ -49,6 +54,7 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(frame);
+        applyThemeColors();
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setAllowFileAccess(false);
@@ -61,8 +67,45 @@ public final class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
     }
 
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyThemeColors() {
+        String mode = preferences.getString("theme", "system");
+        boolean dark = "dark".equals(mode) || ("system".equals(mode) && systemDark());
+        int background = dark ? Color.rgb(16,25,23) : Color.rgb(245,246,242);
+        frame.setBackgroundColor(background);
+        web.setBackgroundColor(background);
+        getWindow().setStatusBarColor(background);
+        getWindow().setNavigationBarColor(dark ? Color.rgb(26,39,36) : Color.WHITE);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : mask, mask);
+        } else {
+            View decor = getWindow().getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(dark ? flags & ~mask : flags | mask);
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        applyThemeColors();
+        web.evaluateJavascript("window.applyTheme && applyTheme()", null);
+    }
+
     public final class Storage {
-        private final SharedPreferences preferences = getSharedPreferences("preferences", MODE_PRIVATE);
+        @JavascriptInterface public boolean isSystemDark() { return systemDark(); }
+        @JavascriptInterface public String theme() { return preferences.getString("theme", "system"); }
+        @JavascriptInterface public void setTheme(String mode) {
+            if (!"system".equals(mode) && !"dark".equals(mode) && !"light".equals(mode)) return;
+            preferences.edit().putString("theme", mode).apply();
+            runOnUiThread(() -> { if (!isDestroyed()) applyThemeColors(); });
+        }
 
         @JavascriptInterface public boolean hapticsEnabled() {
             return preferences.getBoolean("haptics", true);

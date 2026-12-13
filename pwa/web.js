@@ -179,6 +179,8 @@ window.Ledger = (() => {
   prepareOffline();
   const durations = {key:8, select:12, confirm:20};
   return {
+    theme: () => localStorage.getItem('yueji.theme'),
+    setTheme: mode => localStorage.setItem('yueji.theme', mode),
     haptic: typeof navigator.vibrate === 'function' ? type => navigator.vibrate(durations[type]) : null,
     hapticsEnabled: () => localStorage.getItem('yueji.haptics') !== 'off',
     setHapticsEnabled: enabled => localStorage.setItem('yueji.haptics', enabled ? 'on' : 'off'),

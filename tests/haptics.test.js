@@ -30,10 +30,16 @@ async function test() {
     const check = async (...expected)=>assert.deepEqual(await p.evaluate(()=>events.splice(0)),expected);
     const keys = async text=>{for(const k of text) await tap('key'+k);};
     await tap('add'); await tap('close');
-    await tap('nav3');
+    await tap('nav0'); await check();
+    for(const tab of ['nav1','nav2','nav0','nav3']){
+      await tap(tab); await tap(tab); await check('select');
+    }
     const toggle = p.getByRole('switch',{name:'按键震动'});
+    assert.equal(await toggle.count(),0);
+    await tap('settings');
     assert.equal(await toggle.getAttribute('aria-checked'),'true');
     assert(await p.evaluate(()=>document.body.scrollWidth<=innerWidth));
+    await tap('back'); await check();
     await tap('add'); await tap('out'); await tap('cat0'); await tap('in'); await tap('in');
     await tap('cat1'); await tap('cat1'); await tap('out');
     await check('select','select','select','select');
@@ -58,17 +64,18 @@ async function test() {
     await tap('edit0'); await tap('key7'); await tap('save');
     await check('key','write','confirm');
     await tap('edit0'); await tap('delete'); await tap('confirmDelete');
-    await tap('prev'); await tap('next'); await tap('nav3'); await toggle.tap();
-    await check('write');
-    await p.reload(); await tap('nav3');
+    await tap('prev'); await tap('next'); await tap('nav3'); await tap('settings'); await toggle.tap();
+    await check('write','select');
+    await p.reload(); await tap('nav3'); await tap('settings');
     assert.equal(await toggle.getAttribute('aria-checked'),'false');
+    await tap('back'); await tap('nav2');
     await tap('add'); await tap('in'); await tap('key3'); await tap('save');
     await check('write');
     await p.evaluate(data=>restoreBook(JSON.stringify(data)),book);
     await tap('confirmRestore'); await check('write');
-    await tap('nav3');
+    await tap('nav3'); await tap('settings');
     assert.equal(await toggle.getAttribute('aria-checked'),'false');
-    await toggle.tap();
+    await toggle.tap(); await tap('back');
     await tap('add');
     await p.evaluate(()=>{
       for(const digit of '12345678') document.querySelector('[data-act="key'+digit+'"]').click();

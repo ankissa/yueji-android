@@ -1,6 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const icons={
+  settings:'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  system:'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18zM12 3v18M15 7v10M18 10v4',
+  light:'M12 7a5 5 0 1 1 0 10 5 5 0 1 1 0-10zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+  dark:'M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z',
   backspace:'M3 12l6-8h12v16H9z M12 9l6 6m0-6-6 6',
   work:'M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0M12 13v3',
   gift:'M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 9 6-3 12 8c11 1 6-11 0 0',
@@ -24,7 +28,7 @@ const icons={
 const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[k]||icons.tag}"/></svg>`;
 const cats={out:['餐饮','交通','购物','住房','学习','娱乐','医疗','其他'],in:['生活费','工资','兼职','奖金','退款','其他']};
 const catIcons={out:['cup','car','bag','home','logo','play','heart','tag'],in:['wallet','work','edit','gift','refund','tag']};
-const tones=['#137867','#E8A354','#6C86B7','#D47866','#89A35B','#A382B4','#4896A9','#AD9263'];
+const tones=['var(--tone)','#E8A354','#6C86B7','#D47866','#89A35B','#A382B4','#4896A9','#AD9263'];
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const money=c=>(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const monthName=m=>`${m.slice(0,4)} 年 ${Number(m.slice(5))} 月`;
@@ -34,6 +38,22 @@ const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="
 let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
 let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
+const themes={system:'跟随系统',light:'浅色',dark:'深色'};
+const darkMedia=matchMedia('(prefers-color-scheme: dark)');
+let theme='system';
+try {
+  const saved=native.theme();
+  if(Object.keys(themes).includes(saved)) theme=saved;
+} catch(e) { /* Use the system default if preferences are unavailable. */ }
+function applyTheme(){
+  // Android WebView's media query can reflect the Activity theme instead of the device.
+  const dark=theme==='system' ? (native && native.isSystemDark ? native.isSystemDark() : darkMedia.matches) : theme==='dark';
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.content=dark?'#101917':'#f5f6f2';
+}
+applyTheme();
+if(!native || !native.isSystemDark) darkMedia.addListener(applyTheme);
 let hapticsEnabled=false;
 const hasHaptics=native && typeof native.haptic==='function';
 if(hasHaptics){
@@ -156,7 +176,7 @@ function transactions(){
     }
     const income=r.kind==='in', idx=cats.out.indexOf(r.cat);
     const type=income?'wallet':(catIcons.out[idx]||'tag');
-    html+=btn('edit'+r.id,`<i class="badge" style="color:${income?tones[0]:tones[idx]||tones[7]};background:${income?tones[0]:tones[idx]||tones[7]}17">${icon(type)}</i>
+    html+=btn('edit'+r.id,`<i class="badge" style="color:${income?tones[0]:tones[idx]||tones[7]}">${icon(type)}</i>
     <span>${esc(r.cat)}${r.note?`<small>${esc(r.note)}</small>`:''}</span><b class="${income?'green':''}">${income?'+':'−'}${money(r.amount)}</b>`,'entry');
   });
   return html+'</section>'+(shown<rows.length?btn('more','加载更多','link'):'');
@@ -192,20 +212,34 @@ function plan(){
   ${price?pair('试算后预算余额',budget?money(f.remain):'未设预算')+btn('cancelPrice','清除试算','link'):''}
   ${btn('calc','试算并更新预测','primary')}</section>`:'<section class="card"><h2>月底支出预测</h2><p>进入这个月后就可以查看预测和模拟购买。</p></section>'}`;
 }
-function settings(){
+function profile(){
   return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记${currentVersion?' · '+esc(currentVersion):''}</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p>
   <div id="updates" aria-live="polite"></div></section>
-  ${hasHaptics?`<section class="card"><h2>使用偏好</h2>
-    <button type="button" class="entry" data-act="haptics" role="switch" aria-label="按键震动" aria-checked="${hapticsEnabled}">
-      <span>按键震动<small>记账时提供轻微的触感反馈</small></span>
-    </button></section>`:''}
+  <section class="card preferences">${btn('settings',icon('settings')+'<span>设置</span><small>'+themes[theme]+'</small>'+icon('next'),'entry')}</section>
   <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
   <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
   <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
 }
+function settings(){
+  return `<header class="row settingsTitle">${btn('back',icon('prev'),'square','返回我的')}<h2>设置</h2></header>
+  <section class="card" role="radiogroup" aria-labelledby="appearance"><h2 id="appearance">外观</h2>
+    ${Object.entries(themes).map(([mode,label])=>`<label class="entry themeOption">
+      ${icon(mode)}<span>${label}</span><input type="radio" name="theme" value="${mode}" ${mode===theme?'checked':''}>
+    </label>`).join('')}
+  </section>
+  ${hasHaptics?`<section class="card"><h2>使用偏好</h2>
+    <button type="button" class="entry" data-act="haptics" role="switch" aria-label="按键震动" aria-checked="${hapticsEnabled}">
+      <span>按键震动<small>切换栏目和记账时轻微震动</small></span>
+    </button></section>`:''}`;
+}
 function render(){
+  $('nav').hidden=page===4;
+  if(page===4){
+    $('app').innerHTML=settings();
+    return;
+  }
   st=Book.stats(data,month);
-  $('app').innerHTML=header()+(page===0?'<div id="updateNotice" role="status" hidden></div>':'')+[home,stats,plan,settings][page]();
+  $('app').innerHTML=header()+(page===0?'<div id="updateNotice" role="status" hidden></div>':'')+[home,stats,plan,profile][page]();
   updateControls();
   $('nav').innerHTML=[['list','明细'],['chart','统计'],['plus','记一笔'],['wallet','预算'],['me','我的']].map(([i,l],j)=>{
     const n=j>2?j-1:j;
@@ -272,10 +306,12 @@ function restoreBook(raw){
 function back(){
   if(!$('overlay').hidden) closeSheet();
   else if(searching){query='';searching=false;render();}
-  else if(page){page=0;render();window.scrollTo(0,0);}
+  else if(page){page=page===4?3:0;render();window.scrollTo(0,0);}
   else native.closeApp();
 }
 function action(a,b){
+  if(a==='settings'){page=4;render();window.scrollTo(0,0);return;}
+  if(a==='back') return back();
   if(a==='haptics'){
     try {
       native.setHapticsEnabled(!hapticsEnabled);
@@ -293,7 +329,9 @@ function action(a,b){
   if(a==='month') return openSheet('选择月份',field('pick','年月',month,'type="month" min="1900-01" max="2199-12"')+btn('go','查看','primary'));
   if(a==='go') return changeMonth($('pick').value);
   if(a.startsWith('nav')){
-    page=Number(a.slice(3)); searching=false;query='';price=0;shown=80;
+    const next=Number(a.slice(3));
+    if(page!==next) haptic('select');
+    page=next; searching=false;query='';price=0;shown=80;
     render();window.scrollTo(0,0);return;
   }
   if(a==='add'){
@@ -363,6 +401,17 @@ document.addEventListener('click',e=>{
   if(e.target===$('overlay'))return closeSheet();
   const b=e.target.closest('button[data-act]');
   if(b)action(b.dataset.act,b);
+});
+document.addEventListener('change',e=>{
+  if(e.target.name!=='theme') return;
+  try {
+    native.setTheme(e.target.value);
+    theme=e.target.value;
+    applyTheme();
+  } catch(e) {
+    document.querySelector('input[name="theme"][value="'+theme+'"]').checked=true;
+    notify('未能保存外观设置');
+  }
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='query'){query=e.target.value.trim();shown=80;$('rows').innerHTML=transactions();}
