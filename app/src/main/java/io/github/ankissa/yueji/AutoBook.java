@@ -7,7 +7,7 @@ import org.json.*;
 /** One in-memory transaction. The caller atomically commits book and private matching state together. */
 final class AutoBook {
     static final long DAY=86400000L, NEAR=120000L;
-    final JSONObject book, local, memory;
+    final JSONObject book, local, memory, history;
     final JSONArray rows, groups;
     final Map<String,JSONObject> byId=new HashMap<>();
 
@@ -32,7 +32,8 @@ final class AutoBook {
         local=book.has("_local")?book.getJSONObject("_local"):new JSONObject();
         groups=local.has("groups")?local.getJSONArray("groups"):new JSONArray();
         memory=local.has("memory")?local.getJSONObject("memory"):new JSONObject();
-        book.put("_local",local.put("memory",memory).put("groups",groups));
+        history=local.has("history")?local.getJSONObject("history"):new JSONObject();
+        book.put("_local",local.put("memory",memory).put("groups",groups).put("history",history));
     }
     static String newId() { return UUID.randomUUID().toString(); }
     static String namespace(String src) { return src.replace("Page","").replace("Wx",""); }
@@ -42,7 +43,7 @@ final class AutoBook {
     String category(String merchant) {
         return memory.optString(merchantKey(merchant),Payment.category(merchant));
     }
-    private JSONObject find(String uid) throws JSONException {
+    JSONObject find(String uid) throws JSONException {
         for(int i=0;i<groups.length();i++) {
             JSONObject g=groups.getJSONObject(i);
             if(g.getString("uid").equals(uid)) return g;
@@ -57,10 +58,37 @@ final class AutoBook {
         }
         for(int i=groups.length()-1;i>=0;i--) {
             JSONObject g=groups.getJSONObject(i);
-            if(!g.has("reason") && now-g.getLong("seen")>DAY && !referenced.contains(g.getString("uid"))) groups.remove(i);
+            String uid=g.getString("uid");
+            if(!g.has("reason") && now-g.getLong("seen")>DAY && !referenced.contains(uid)){
+                if(!g.optBoolean("ignored")&&byId.containsKey(uid)) remember(g);
+                groups.remove(i);
+            }
         }
     }
-    private static void fill(JSONObject g,String key,String value) throws JSONException {
+    void remember(JSONObject g)throws JSONException{
+        String id=g.getString("uid");
+        JSONObject h=new JSONObject().put("orders",g.getJSONObject("orders"));
+        if(g.optBoolean("dayOnly"))h.put("dayOnly",true);
+        if(g.has("proofs"))h.put("proofs",g.getJSONObject("proofs"));
+        if(h.length()>1||h.getJSONObject("orders").length()>0)history.put(id,h);
+    }
+    // Reconstruct linking metadata for legacy/manual entries without replacing user fields.
+    JSONObject link(JSONObject row)throws JSONException{
+        String id=row.getString("uid");
+        JSONObject m=row.optJSONObject("auto"),h=history.optJSONObject(id);
+        if(m==null)m=new JSONObject();
+        if(h==null)h=new JSONObject();
+        JSONObject events=new JSONObject();
+        JSONArray src=m.optJSONArray("sources");
+        if(src!=null)for(int i=0;i<src.length();i++)events.put(src.getString(i),"");
+        long noon=LocalDate.parse(row.getString("date")).atTime(12,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        return new JSONObject().put("uid",id).put("type",row.getString("kind")).put("amount",row.getLong("amount"))
+            .put("time",m.optLong("time",noon)).put("seen",0L).put("edited",true)
+            .put("dayOnly",!m.has("time")||m.optBoolean("dayOnly")||h.optBoolean("dayOnly")).put("events",events)
+            .put("orders",h.has("orders")?h.getJSONObject("orders"):new JSONObject()).put("proofs",h.optJSONObject("proofs"))
+            .put("merchant",m.optString("merchant")).put("channel",m.optString("channel")).put("bank",m.optString("bank"));
+    }
+    static void fill(JSONObject g,String key,String value) throws JSONException {
         if(g.optString(key).isEmpty() && !value.isEmpty()) g.put(key,value);
     }
     private static void attach(JSONObject g,Payment p) throws JSONException {
@@ -73,10 +101,12 @@ final class AutoBook {
         if(!p.order.isEmpty()) g.getJSONObject("orders").put(namespace(p.source),p.order);
         g.getJSONObject("events").put(p.source,p.fingerprint);
     }
-    private static JSONObject metadata(JSONObject g) throws JSONException {
-        return new JSONObject().put("time",g.getLong("time")).put("bank",g.optString("bank"))
+    static JSONObject metadata(JSONObject g) throws JSONException {
+        JSONObject m=new JSONObject().put("time",g.getLong("time")).put("bank",g.optString("bank"))
                 .put("channel",g.optString("channel")).put("merchant",g.optString("merchant"))
                 .put("sources",g.getJSONObject("events").names());
+        if(g.optBoolean("dayOnly"))m.put("dayOnly",true);
+        return m;
     }
     private void post(JSONObject g) throws JSONException {
         String uid=g.getString("uid"), name=g.optString("merchant");
@@ -120,6 +150,12 @@ final class AutoBook {
                 match=g; candidates=new JSONArray().put(g.getString("uid")); break;
             }
             if(p.amount==0 || g.getLong("amount")!=p.amount || dt>DAY) continue;
+            if(g.optBoolean("dayOnly")){
+                if(!g.optBoolean("ignored")&&Instant.ofEpochMilli(p.time).atZone(ZoneId.systemDefault()).toLocalDate()
+                    .equals(Instant.ofEpochMilli(g.getLong("time")).atZone(ZoneId.systemDefault()).toLocalDate()))
+                    candidates.put(g.getString("uid"));
+                continue;
+            }
             if(conflict(p.channel,g.optString("channel")) || conflict(p.bank,g.optString("bank"))
                     || conflict(p.tail,g.optString("tail"))) continue;
             String a=merchantKey(p.merchant), b=merchantKey(g.optString("merchant"));
@@ -142,7 +178,7 @@ final class AutoBook {
         if(candidates.length()==1 && match!=null) {
             attach(match,p);
             if(match.optBoolean("ignored")) return "已忽略关联提醒";
-            if(match.has("reason") && p.reason.isEmpty()) post(match);
+            if(match.has("reason") && p.reason.isEmpty() && !match.optBoolean("batch")) post(match);
             else enrich(match);
             return "合并提醒";
         }
@@ -178,10 +214,15 @@ final class AutoBook {
             if(op.equals("merge")) {
                 String target=cmd.getString("target");
                 JSONObject dest=find(target);
-                if(dest==null || !byId.containsKey(target) || !contains(g.getJSONArray("candidates"),target))
+                if(!byId.containsKey(target) || !contains(g.getJSONArray("candidates"),target))
                     throw new JSONException("target");
+                if(dest==null){dest=link(byId.get(target));groups.put(dest);}
+                if(g.optBoolean("batch"))dest.put("edited",true);
+                if(dest.optBoolean("dayOnly")&&!g.optBoolean("dayOnly"))dest.put("time",g.getLong("time")).remove("dayOnly");
                 for(String key:new String[]{"bank","channel","merchant","tail"}) fill(dest,key,g.optString(key));
-                for(String key:new String[]{"events","orders"}) {
+                for(String key:new String[]{"events","orders","proofs"}) {
+                    if(!g.has(key))continue;
+                    if(!dest.has(key))dest.put(key,new JSONObject());
                     JSONObject from=g.getJSONObject(key);
                     for(Iterator<String> it=from.keys();it.hasNext();) {
                         String k=it.next();
@@ -194,11 +235,13 @@ final class AutoBook {
         } else if(op.equals("restore")) {
             JSONObject next=cmd.getJSONObject("data");
             book.put("rows",next.getJSONArray("rows")).put("budgets",next.getJSONObject("budgets"));
-            for(int i=0;i<groups.length();i++) ignore(groups.getJSONObject(i));
+            for(int i=groups.length()-1;i>=0;i--)groups.remove(i);
+            local.put("history",new JSONObject());
         } else if(op.equals("budget")) {
             book.put("budgets",cmd.getJSONObject("budgets"));
         } else if(op.equals("delete")) {
             rows.remove(index(id));
+            history.remove(id);
             if(g!=null) ignore(g);
         } else if(op.equals("save")) {
             JSONObject r=cmd.getJSONObject("row");
@@ -209,6 +252,7 @@ final class AutoBook {
                 g.put("edited",true);
                 previous=category(g.optString("merchant"));
                 rows.put(r.put("uid",id).put("auto",metadata(g)));
+                byId.put(id,r);
             } else if(!id.isEmpty()) {
                 int i=index(id);
                 JSONObject old=rows.getJSONObject(i);
@@ -239,8 +283,9 @@ final class AutoBook {
             if(!g.has("reason")) continue;
             boolean income=g.getString("type").equals("in");
             pending.put(metadata(g).put("uid",g.getString("uid")).put("reason",g.getString("reason"))
+                    .put("note",g.optString("note",g.optString("merchant")))
                     .put("amount",g.getLong("amount")).put("kind",income?"in":"out")
-                    .put("cat",income?"其他":category(g.optString("merchant"))).put("candidates",g.optJSONArray("candidates")));
+                    .put("cat",g.optString("cat",income?"其他":category(g.optString("merchant")))).put("candidates",g.optJSONArray("candidates")));
         }
         return new JSONObject().put("revision",revision).put("rows",rows).put("budgets",book.getJSONObject("budgets"))
                 .put("version",1).put("pending",pending).put("memory",memory);

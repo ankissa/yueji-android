@@ -4,7 +4,18 @@
 
 [下载最新正式版和校验文件](https://github.com/ankissa/yueji-android/releases/latest) · [历史版本](https://github.com/ankissa/yueji-android/releases)
 
-## 安卓自动记账 · v1.4.0
+## 安卓检测漏账 · v1.4.1
+
+在「明细 → 检测漏账」多选微信支付、支付宝、招商银行或中国银行。默认使用当前查看的月份，也可选今天、近 7 天、上月或自定义日期。上次选择的来源保留在本机。无需开启后台自动记账。
+
+1. **自动扫描账单**　阅读说明，允许月记的无障碍服务，返回后重新检查授权。每个来源都需要你自行打开应用和对应账单列表，从较新的记录开始。月记只在本次检测中尝试读取所选应用的账单并向下滚动，不点击或支付。浮条可暂停、继续、停止。无法翻页时可以手动滑动。到达日期边界、列表末尾、反复未变化、离开已识别的账单、锁屏或 3 分钟超时会停止。回到月记选择下一个来源。
+2. **导入账单文件**　点「如何导出账单？」查看各应用教程。先自行解压，再选 CSV（UTF-8 或 GB18030）、XLSX（第一张工作表）或两家银行的文字型人民币流水 PDF。PDF 需能提取日期、交易金额和余额等列，支出带负号。每次最多 12 个文件，每个不超过 8 MiB，PDF 最多 100 页，单次检测最多 5000 笔。请核对识别笔数和跳过提示。加密、扫描件及不兼容的版式请改用表格。
+3. **预览并核对**　可混用两种方式，再统一核对。核对范围包含本次检测、历史明细、手填和待确认记录。按交易日期归月，优先使用已记住的商户分类。同一来源订单或同一文件行会比对金额和方向。跨渠道还要求时间相差不超过 120 秒、商户及支付渠道或银行相符且匹配唯一。仅同日同额、时间缺失或匹配不唯一时保留给用户核对。点记录可修改日期、金额、分类和备注，取消勾选后重新计算。关闭检测会放弃未确认的结果。
+4. **一键确认补录**　明确消费和对外转出新增支出，明确重复项补充来源并保留原记录。疑似重复、本人划转、还款、退款和用途不明的转账进入待确认，可合并到候选明细、编辑入账或忽略。普通收入不补录。后台账目有变化时需重新核对。确认前不写账本。
+
+**覆盖和隐私**　跨设备交易须已出现在可读取的账单或导出文件里。应用版本、系统保护、列表结构和时间精度都会影响检测，无法保证读全。请核对金额、日期、分类和笔数。仅本机解析，不存原页面、原文件、完整卡号或明文单号。订单摘要和文件行摘要仅用于本机匹配，随账目删除或恢复清除，不随 JSON 导出。网页版保留已记账信息，不提供检测入口。
+
+## 安卓自动记账
 
 1. 在「我的 → 设置 → 自动记账」阅读说明并开启，选择微信支付、支付宝、中国银行或招商银行。两家银行的微信银行公众号有单独开关。
 2. 点「通知使用权」，在系统设置中允许月记读取通知，返回确认已连接。支付应用需要允许发送通知并显示交易详情。若系统限制了授权，请先核对安装来源及系统风险提示。不开启也可以继续手动记账。
@@ -23,7 +34,7 @@
 
 外观和震动设置只保存在当前设备的应用或浏览器中，不随账本备份和恢复。安卓遵循系统触感设置，手感因设备而异。网页版仅使用标准震动接口，iPhone Safari 等不支持的浏览器会隐藏震动开关。
 
-## iPhone 网页试用版 v1.4.0
+## iPhone 网页试用版 v1.4.1
 
 用 Safari 打开 [月记 PWA](https://ankissa.github.io/yueji-android/)，点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」选项，请保持开启。**先从主屏幕图标打开，再开始记账或导入备份**。首次打开请联网，在「我的」看到「可离线使用」后即可断网试用。联网打开会检查网页更新，新版下载完后关闭所有月记窗口再打开即可。
 
@@ -97,16 +108,20 @@ javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests 
 java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.ReleaseTest
 ```
 
-自动记账测试沿用上述 JDK 和 JSON 依赖。Java 测试使用模拟交易和内存文件，界面测试使用模拟原生接口。
+首次构建从 Maven Central 下载 [PdfBox-Android 2.0.27.0](https://github.com/TomRoush/PdfBox-Android) 到 out，按固定 SHA-256 校验，后续可复用缓存。该库移植自 Apache PDFBox，Apache License 2.0 随 APK 以 assets/Apache-2.0.txt 提供。
+
+自动记账和检测漏账测试沿用上述 JDK 和 JSON 依赖。Java 测试使用模拟交易、内存文件和模拟 PDF 提取文本，界面测试使用模拟原生接口。
 
 ```powershell
 $src = "app/src/main/java/io/github/ankissa/yueji"
-javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests "$src/Payment.java" "$src/AutoBook.java" "$src/LedgerTransactions.java" tests/AutoBookTest.java
+javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests "$src/Payment.java" "$src/AutoBook.java" "$src/LedgerTransactions.java" "$src/Bill.java" "$src/BillPage.java" "$src/Statement.java" "$src/Reconcile.java" tests/AutoBookTest.java tests/BillsTest.java
 java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.AutoBookTest
+java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.BillsTest
 node tests/automatic.test.js
+node tests/bills.test.js
 ```
 
-真机复核时用原签名从 v1.3.0 覆盖安装，先检查旧数据与权限默认值。分别测试四个渠道、两种钱包各绑定两家银行的组合，交换通知与页面的先后顺序。检查连续同额付款、退款、锁屏、正常退出、重启后首次解锁、撤销和重新授权。记录机型、系统及支付应用版本和缺失字段，不提交真实账单、通知或卡号。
+真机复核时用原签名从 v1.4.0 覆盖安装，先检查旧数据与权限默认值。分别测试四个渠道、两种钱包各绑定两家银行的组合，交换通知与页面的先后顺序。检查连续同额付款、退款、锁屏、正常退出、重启后首次解锁、撤销和重新授权。检查浮条停止、切换应用、手动接管、文件选择、重复扫描和取消预览。记录机型、系统及支付应用版本和缺失字段，不提交真实账单、通知或卡号。
 
 ### PWA 构建与测试
 

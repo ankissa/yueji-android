@@ -75,6 +75,7 @@ const Book = (() => {
            !Array.isArray(sources) || sources.length>8 ||
            !sources.every(s=>['wx','ali','boc','cmb','wxPage','aliPage','bocWx','cmbWx'].includes(s))) throw Error('source');
         row.auto={time,merchant,channel,bank,sources};
+        if(auto.dayOnly===true)row.auto.dayOnly=true;
       }
       out.rows.push(row);
     }
@@ -117,6 +118,6 @@ const Book = (() => {
       [r.date,r.kind==='in'?'收入':'支出',cell(r.cat),(r.amount/100).toFixed(2),cell(r.note)].join(',')
     ).join('\r\n');
   }
-  return {today,days,monthOK,validDate,shift,cents,calculator,empty,parse,stats,forecast,csv};
+  return {today,days,monthOK,validDate,shift,cents,amountOK,calculator,empty,parse,stats,forecast,csv};
 })();
 if (typeof module!=='undefined') module.exports=Book;

@@ -11,11 +11,17 @@ abstract class LedgerTransactions {
     abstract void writeFile(byte[] bytes) throws IOException;
 
     private AutoBook read() throws Exception { return new AutoBook(readFile()); }
-    private void write(AutoBook b) throws Exception {
+    void write(AutoBook b) throws Exception {
         b.local.put("revision",AutoBook.newId());
         byte[] bytes=b.book.toString().getBytes(StandardCharsets.UTF_8);
         if(bytes.length>8*1024*1024) throw new IOException("size");
         writeFile(bytes);
+    }
+    synchronized String rawForPreview() throws IOException { return readFile(); }
+    synchronized boolean confirmPreview(AutoBook reviewed,String revision) throws Exception {
+        if(!revision.equals(read().local.optString("revision","initial")))return false;
+        write(reviewed);
+        return true;
     }
     synchronized String snapshot() {
         try {

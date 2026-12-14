@@ -58,7 +58,7 @@ async function test(engine, url) {
     await p.locator('#dismiss').tap();
     await tap('nav3');
     await p.waitForFunction(()=>document.querySelector('#updates')?.textContent.includes('可离线使用'));
-    assert.match(await p.textContent('main'),/1\.4\.0/);
+    assert.match(await p.textContent('main'),/1\.4\.1/);
     assert.doesNotMatch(await p.textContent('main'),/下载更新|APK/);
     await point('profile');
     await tap('settings');

@@ -6,8 +6,9 @@ window.Automation=(()=>{
   let revision='',pending=[],memory={},dirty=false;
   const time=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
   const sources=r=>r.sources.map(k=>labels[k]).join('、');
-  const info=r=>`<div class="hint receipt">${esc([r.channel,r.bank,r.merchant].filter(Boolean).join(' · '))}
-      <small>${esc(time(r.time))} · ${esc(sources(r))}</small></div>`;
+  const when=r=>r.dayOnly?Book.today(new Date(r.time)):time(r.time);
+  const info=r=>r?`<div class="hint receipt">${esc([r.channel,r.bank,r.merchant].filter(Boolean).join(' · '))}
+      <small>${esc(when(r))} · ${esc(sources(r))}</small></div>`:'';
   function load(raw){
     const s=JSON.parse(raw);
     revision=s.revision;
@@ -66,14 +67,14 @@ window.Automation=(()=>{
         <p>最近处理 · ${s.at?esc(time(s.at)+' '+s.last):'暂无记录'}</p>
       </section>`;
   }
-  const preview=(r)=>`<b>${r.amount?'¥'+money(r.amount):'金额待填'}</b> · ${esc(r.merchant||r.channel||r.bank||'商户未知')}<small>${esc(time(r.time))} · ${esc(sources(r))}</small>`;
+  const preview=(r)=>`<b>${r.amount?'¥'+money(r.amount):'金额待填'}</b> · ${esc(r.note||r.merchant||r.channel||r.bank||'商户未知')}<small>${esc(when(r))} · ${esc(sources(r))}</small>`;
   function check(i){
     const r=pending[i];
     const matches=(r.candidates||[]).map(uid=>data.rows.findIndex(row=>row.uid===uid)).filter(j=>j>=0);
     openSheet('核对提醒',`<p>${esc(r.reason)} · ${r.amount?'¥'+money(r.amount):'金额待填'}</p>${info(r)}
       ${matches.map(j=>{
         const d=data.rows[j];
-        return `<p>已有记录 · ${esc(d.note||d.cat)} · ¥${money(d.amount)}</p>${info(d.auto)}
+        return `<p>已有记录 · ${esc(d.date)} · ${esc(d.note||d.cat)} · ¥${money(d.amount)}</p>${info(d.auto)}
           ${btn('auto:merge:'+i+':'+j,'合并到这笔记录','link')}`;
       }).join('')}
       ${btn('auto:review:'+i,matches.length?'作为独立消费编辑':'编辑并确认','primary')}
@@ -113,7 +114,7 @@ window.Automation=(()=>{
     if(a==='demo') return openSheet('模拟识别测试','<p>'+esc(native.autoDemo())+'</p><p>使用模拟数据，不会写入账本。此测试无法验证手机是否收到真实通知。</p>');
     if(a==='pending') return openSheet('待确认账单',pending.map((x,i)=>btn('auto:check:'+i,`<span>${preview(x)}<small>${esc(x.reason)}</small></span>${icon('next')}`,'entry')).join('')||'<p>暂无待确认账单</p>');
     if(a==='check') return check(+b);
-    if(a==='review') return editor(-1,{...r,note:r.merchant,date:Book.today(new Date(r.time))});
+    if(a==='review') return editor(-1,{...r,note:r.note||r.merchant,date:Book.today(new Date(r.time))});
     if(a==='history'){
       const list=data.rows.map((row,i)=>({row,i})).filter(x=>x.row.auto).sort((x,y)=>y.row.auto.time-x.row.auto.time);
       const n=+b||0;
@@ -132,6 +133,6 @@ window.Automation=(()=>{
   }
   const afterClose=()=>{if(dirty) Promise.resolve().then(refresh);};
   document.addEventListener('focusout',afterClose);
-  return {load,commit,entry,settings,action,info,notice,refresh,afterClose};
+  return {load,commit,entry,settings,action,info,notice,refresh,afterClose,reload};
 })();
 function refreshAuto(){ if(automation) automation.refresh(); }

@@ -23,6 +23,7 @@ final class LedgerStore extends LedgerTransactions {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     volatile Runnable observer;
     volatile boolean connected, pagesConnected;
+    volatile BillScan scanner;
     private LedgerStore(Context c) {
         app=c;
         file=new AtomicFile(new File(c.getFilesDir(),"ledger.json"));

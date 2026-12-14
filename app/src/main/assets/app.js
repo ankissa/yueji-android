@@ -39,6 +39,7 @@ let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searchin
 let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
 const automation=native && native.change && window.Automation;
+const bills=automation && native.bills && window.Bills;
 const themes={system:'跟随系统',light:'浅色',dark:'深色'};
 const darkMedia=matchMedia('(prefers-color-scheme: dark)');
 let theme='system';
@@ -152,6 +153,7 @@ function openSheet(title,html) {
   $('sheet').scrollTop=0;
 }
 function closeSheet(){
+  if(bills&&!bills.close())return;
   if($('updateAction')) native.cancelUpdate();
   $('overlay').hidden=true;
   $('sheet').innerHTML='';
@@ -208,7 +210,7 @@ function home() {
   <div class="numbers"><span>收入 <b>${money(st.income)}</b></span><span>结余 <b>${money(total)}</b></span></div>
   ${btn('limit',budget?`<span>预算${st.cost>budget?'超出':'剩余'} ¥${money(Math.abs(budget-st.cost))}</span><i><em style="width:${Math.min(100,100*st.cost/budget)}%"></em></i>${icon('next')}`:`<span>为这个月设置预算</span>${icon('next')}`,'budgetline')}</div></section>
   ${automation?automation.notice():''}
-  <div class="row heading"><h2>收支明细 <small>${st.rows.length} 笔</small></h2>${btn('search',icon(searching?'close':'search'),'square',searching?'关闭搜索':'搜索')}</div>
+  <div class="row heading"><h2>收支明细 <small>${st.rows.length} 笔</small></h2><div class="row billActions">${bills?btn('bill:open','检测漏账','pill'):''}${btn('search',icon(searching?'close':'search'),'square',searching?'关闭搜索':'搜索')}</div></div>
   ${searching?`<input type="search" id="query" placeholder="搜索本月类别、备注或金额" value="${esc(query)}">`:''}
   <div id="rows">${transactions()}</div>`;
 }
@@ -363,6 +365,7 @@ function back(){
   else native.closeApp();
 }
 function action(a,b){
+  if(bills&&a.startsWith('bill:'))return bills.action(a.slice(5));
   if(automation && a.startsWith('auto:')) return automation.action(a.slice(5));
   if(a==='settings'){page=4;render();window.scrollTo(0,0);return;}
   if(a==='back') return back();

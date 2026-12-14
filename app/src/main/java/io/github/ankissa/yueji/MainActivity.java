@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     private Release available;
     private volatile int generation;
     private boolean resumed;
+    private static final int STATEMENTS=4;
+    private BillSession batch,picking;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -137,6 +139,10 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String autoStatus() { return store.status(); }
         @JavascriptInterface public boolean autoOption(String key,boolean value) { return store.option(key,value); }
         @JavascriptInterface public String autoDemo() { return LedgerTransactions.demo(); }
+        @JavascriptInterface public String billSources(){return preferences.getString("billSources","wx,ali,cmb,boc");}
+        @JavascriptInterface public void bills(String raw){
+            runOnUiThread(()->billCommand(raw));
+        }
         @JavascriptInterface public void autoSettings(boolean pages) {
             runOnUiThread(()-> {
                 try {
@@ -297,6 +303,94 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void reply(JSONObject result){
+        if(!isDestroyed())web.evaluateJavascript("window.billResult("+JSONObject.quote(result.toString())+")",null);
+    }
+    private void billError(String msg){
+        try{reply(new JSONObject().put("error",msg));}catch(Exception ignored){}
+    }
+    private void cancelBills(){
+        if(batch==null)return;
+        batch.canceled=true;
+        if(batch.scanning&&store.scanner!=null)store.scanner.stop("已取消");
+        batch=null;picking=null;
+    }
+    private void billCommand(String raw){
+        if(isDestroyed())return;
+        try{
+            JSONObject cmd=new JSONObject(raw);
+            String op=cmd.getString("op");
+            if(op.equals("cancel")){cancelBills();return;}
+            if(op.equals("begin")){
+                cancelBills();batch=new BillSession(cmd);
+                preferences.edit().putString("billSources",String.join(",",batch.selected)).apply();
+            }
+            BillSession s=batch;
+            if(s==null){billError("检测已结束，请重新开始");return;}
+            if(s.busy)return;
+            if(s.scanning&&op.equals("stop")&&store.scanner!=null)store.scanner.stop("已停止，已读取的记录保留");
+            if(!s.scanning){
+                if(op.equals("scan")){
+                    String source=cmd.getString("source");
+                    if(!s.selected.contains(source)||store.scanner==null){billError("请启用月记无障碍服务");return;}
+                    s.review=null;store.scanner.start(s,source);
+                }else if(op.equals("files")){
+                    s.review=null;picking=s;
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),STATEMENTS);
+                    return;
+                }else if(op.equals("preview")||op.equals("confirm")){
+                    s.busy=true;
+                    io.execute(()->{
+                        JSONObject result=new JSONObject();
+                        try{
+                            if(op.equals("confirm")){
+                                Reconcile r=s.review;
+                                if(r==null||!r.ticket.equals(cmd.getString("ticket"))||s.canceled)throw new IOException();
+                                if(store.confirmPreview(r.book,r.revision))result.put("saved",true);
+                                else result.put("stale",true);
+                                s.review=null;
+                            }else{
+                                Reconcile r=new Reconcile(store.rawForPreview(),s.bills,cmd.getJSONObject("changes"));
+                                s.review=r;
+                                result.put("rows",r.preview).put("ticket",r.ticket);
+                            }
+                        }catch(Exception e){
+                            try{result.put("error","核对或保存失败，请检查输入、存储空间和账本大小");}catch(Exception ignored){}
+                        }
+                        runOnUiThread(()->{
+                            if(s!=batch)return;
+                            s.busy=false;reply(result);
+                            if(result.optBoolean("saved"))cancelBills();
+                        });
+                    });
+                    return;
+                }
+            }
+            reply(s.summary());
+        }catch(Exception e){billError("无法开始检测，请检查日期、来源和系统文件选择器");}
+    }
+    private void readStatements(int result,Intent data){
+        BillSession s=picking;picking=null;
+        if(s==null||s!=batch)return;
+        java.util.List<Uri> uris=new java.util.ArrayList<>();
+        if(result==RESULT_OK&&data!=null){
+            android.content.ClipData clip=data.getClipData();
+            if(clip!=null){
+                if(clip.getItemCount()>12){billError("每次最多选择 12 个文件");return;}
+                for(int i=0;i<clip.getItemCount();i++)uris.add(clip.getItemAt(i).getUri());
+            }else if(data.getData()!=null)uris.add(data.getData());
+        }
+        s.busy=true;
+        io.execute(()->{
+            if(!uris.isEmpty())s.files(getApplicationContext(),uris);
+            runOnUiThread(()->{
+                if(batch!=s)return;
+                s.busy=false;
+                try{reply(s.summary());}catch(Exception e){billError("读取失败，请重试");}
+            });
+        });
+    }
     private void open(Intent i,int code) {
         try { startActivityForResult(i,code); }
         catch (RuntimeException e) { pending=null; message("无法打开系统文件选择器"); }
@@ -306,6 +400,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==STATEMENTS){readStatements(result,data);return;}
         if (request==ALLOW_INSTALL) {
             updateStatus(getPackageManager().canRequestPackageInstalls() ? "authorized" : "permission");
             return;
@@ -355,6 +450,7 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript("window.back ? back() : Ledger.closeApp()",null);
     }
     @Override protected void onDestroy() {
+        cancelBills();
         generation++;
         updates.shutdownNow();
         io.shutdown();

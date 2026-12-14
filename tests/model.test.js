@@ -40,6 +40,8 @@ b.rows.push({date:'2026-12-01',cat:'餐饮',amount:1010,kind:'out',note:'=test'}
   {date:'2027-01-01',cat:'餐饮',amount:1200,kind:'out',note:''});
 b.budgets['2026-12']=10000;
 assert.deepEqual(B.parse(JSON.stringify(b)),b);
+const linked={...b.rows[0],auto:{time:Date.UTC(2026,11,1),merchant:'食堂',channel:'微信支付',bank:'招商银行',sources:['wx','cmb'],dayOnly:true}};
+assert.deepEqual(B.parse(JSON.stringify({...b,rows:[linked],_local:{history:{a:1}}})).rows,[linked]);
 assert.throws(()=>B.parse(JSON.stringify({...b,rows:[{...b.rows[0],amount:-10}]})));
 assert.throws(()=>B.parse(JSON.stringify({...b,budgets:{'2027-13':15}})));
 assert(B.csv(b).includes(`"'=test"`));
