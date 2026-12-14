@@ -345,7 +345,7 @@ public final class MainActivity extends Activity {
                 if(op.equals("scan")){
                     String source=cmd.getString("source");
                     if(!s.selected.contains(source)||store.scanner==null){billError("请启用月记无障碍服务");return;}
-                    s.review=null;store.scanner.start(s,source);
+                    s.review=null;store.scanner.start(s,source,cmd.optBoolean("swipe"));
                 }else if(op.equals("files")){
                     s.review=null;picking=s;
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)

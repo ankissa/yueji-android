@@ -76,6 +76,7 @@ public class BillsTest{
         System.out.println("PASS statements, charsets, XLSX, extracted PDF text, malformed files and transfer policy");
     }
     static void pages(){
+        layout();
         List<String> items=Arrays.asList("学校食堂 12月13日 12:30 -15.00","文具店 12月13日 09:15 -¥8.10","工资 12月10日 10:00 +80.00");
         LocalDate d=LocalDate.parse(day);
         BillPage p=new BillPage("wx",items,"2026年12月",d.minusDays(7),d);
@@ -86,6 +87,58 @@ public class BillsTest{
         assert more.overlap(p.keys)==1&&more.end&&more.older;
         assert BillPage.blocked("请输入交易密码");
         System.out.println("PASS page overlap, end, date range and excluded content");
+    }
+    static void layout(){
+        LocalDate d=LocalDate.parse(day);
+        BillLayout wx=new BillLayout();
+        wx.web=true;
+        wx.inspect("筛选交易 按钮");
+        wx.inspect("查找交易");
+        wx.inspect("收支统计");
+        String month="2026年12月 支出￥350.20 收入￥100.00";
+        wx.inspect(month);
+        assert wx.recognized("wx")&&wx.swipeSafe();
+        wx.visible.add(new BillLayout.Label(month,0,175,215));
+        // WebView order may differ from visual order. Synthetic data only.
+        wx.visible.add(new BillLayout.Label("12月13日 11:23",60,268,288));
+        wx.visible.add(new BillLayout.Label("－18.30",420,250,273));
+        wx.visible.add(new BillLayout.Label("模拟餐厅",60,235,259));
+        wx.visible.add(new BillLayout.Label("群收款-来自测试",60,335,359));
+        wx.visible.add(new BillLayout.Label("+8.00",420,350,373));
+        wx.visible.add(new BillLayout.Label("12月12日 10:23",60,368,388));
+        wx.visible.add(new BillLayout.Label("模拟便利店",60,435,459));
+        wx.visible.add(new BillLayout.Label("−",415,450,473));
+        wx.visible.add(new BillLayout.Label("6.00",440,450,473));
+        wx.visible.add(new BillLayout.Label("12月12日 10:01",60,468,488));
+        wx.visible.add(new BillLayout.Label("转账-转给测试，-30.80，12月11日 19:00",0,500,590));
+        wx.visible.add(new BillLayout.Label("2026年11月 支出¥23.00 收入¥80.00",0,600,635));
+        wx.visible.add(new BillLayout.Label("模拟商户\n-8.90\n11月30日 19:00",0,646,722));
+        List<String> lines=wx.lines();
+        BillLayout.Turns turns=new BillLayout.Turns();
+        assert turns.observe(lines)&&turns.ready();
+        turns.requested(1);
+        assert !turns.observe(lines)&&!turns.ready();
+        assert !turns.observe(lines)&&turns.ready()&&turns.attempt==1;
+        turns.requestedSwipe();
+        assert !turns.observe(lines)&&!turns.ready()&&turns.swiped;
+        assert turns.observe(lines.subList(1,lines.size()))&&turns.ready()&&!turns.swiped&&turns.attempt==0;
+        turns.manual=true;
+        assert turns.observe(lines)&&!turns.ready();
+        turns.resume();assert turns.ready();
+        System.out.println("PASS unchanged page, delayed movement, swipe retry guard, manual mode and resume");
+        BillPage p=new BillPage("wx",lines,wx.heading,d.withDayOfMonth(1),d);
+        assert p.rows.size()==3&&p.older&&p.datedCount==5:lines;
+        assert p.rows.get(0).amount==1830&&p.rows.get(0).merchant.equals("模拟餐厅"):p.rows.get(0).key();
+        assert p.rows.get(1).amount==600&&p.rows.get(1).clock.equals(LocalTime.of(10,1)):p.rows.get(1).key();
+        assert p.rows.get(2).amount==3080&&p.rows.get(2).merchant.equals("转账-转给测试"):p.rows.get(2).key();
+        BillLayout chat=new BillLayout();
+        chat.inspect("账单");assert !chat.recognized("wx")&&!chat.swipeSafe();
+        wx.inspect("输入支付密码");assert !wx.recognized("wx")&&!wx.swipeSafe();
+        BillPage boundary=new BillPage("wx",Arrays.asList("2025年12月 支出¥60.00 收入¥0.00","测试店 -6.00 12月31日 22:10"),"",d.minusYears(1),d);
+        assert boundary.rows.get(0).date.equals(LocalDate.of(2025,12,31));
+        BillPage income=new BillPage("wx",Arrays.asList("模拟收入 12月12日 12:01 +10.00"),"2026年12月",d.minusDays(2),d);
+        assert income.dated&&income.rows.isEmpty();
+        System.out.println("PASS WeChat split fields, grouped text, signs, headers, income-only and protected screens");
     }
     static void match()throws Exception{
         for(String w:new String[]{"wx","ali"})for(String bank:new String[]{"cmb","boc"}){

@@ -1,5 +1,5 @@
 <resources>
-    <string name="receipt_description">可选补读微信、支付宝付款成功页。仅当你手动开始检测时，尝试读取所选微信、支付宝、招行或中行账单并向下滚动。仅本机处理，不截图、不点击，可随时停止。</string>
+    <string name="receipt_description">可选补读微信、支付宝付款成功页。仅当你主动开始检测时，读取所选应用的可见账单并请求翻页。微信扫描还可逐次同意列表上滑。仅本机处理，不截图、不点击，可随时停止。</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#F5F6F2</item>

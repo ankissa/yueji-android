@@ -72,8 +72,9 @@ window.Bills=(()=>{
     openSheet('扫描'+names[k],`<p>第 ${sources.indexOf(k)+1} / ${sources.length} 个来源 · ${from} 至 ${until}</p>
       <div class="hint">${paths[k]}</div>
       <p>开始后，请自行切换到${names[k]}并打开账单列表，从较新的交易开始。月记通过无障碍服务读取可见账单并尝试向下翻页，不会点击或支付。</p>
-      <p>浮条可暂停或停止，单次最多 3 分钟。若无法翻页请手动滑动。结束后返回月记，继续其他来源或导入文件。</p>
-      <p>仅本次检测使用。页面受限、日期或金额缺失时可能漏读，请核对实际笔数。</p>
+      <p>浮条可暂停或停止，单次最多 3 分钟。月记会检查列表是否滚动。翻页无响应时可以手动滑动。</p>
+      ${k==='wx'&&ready?'<label class="entry themeOption"><span>允许本次微信扫描自动上滑<small>只在已读到多行账单、系统翻页无响应时尝试。扫描时请勿操作屏幕。</small></span><input type="checkbox" id="billSwipe"></label>':''}
+      <p>全程不截图。若浮条提示未读到明细，请停止扫描，返回月记点「如何导出账单？」并导入文件。</p>
       ${ready?b('scan','同意并开始检测','primary'):b('permission','前往开启无障碍服务','primary')+b('prepare:'+k,'已授权，重新检查')}
       ${b('return','返回检测')}`);
   }
@@ -124,7 +125,7 @@ window.Bills=(()=>{
     }
     if(op==='prepare')return prepare(k);
     if(op==='permission')return native.autoSettings(true);
-    if(op==='scan')return send('scan',{source:scanSource});
+    if(op==='scan')return send('scan',{source:scanSource,swipe:scanSource==='wx'&&!!$('billSwipe')&&$('billSwipe').checked});
     if(op==='stop')return send('stop');
     if(op==='files'){
       openSheet('导入账单文件','<p>请选择解压后的账单。正在等待文件或在本机解析…</p>');

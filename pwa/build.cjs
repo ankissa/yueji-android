@@ -6,7 +6,7 @@ const android = path.resolve(__dirname, '../app/src/main');
 const output = path.resolve(__dirname, '../out/pages');
 const read = file => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const version = read(path.join(android, 'AndroidManifest.xml')).match(/android:versionName="([^"]+)"/)[1];
-if (version !== '1.4.2') throw Error('Review the Android bridge before changing the PWA version');
+if (version !== '1.4.3') throw Error('Review the Android bridge before changing the PWA version');
 
 // Keep APK sources untouched. Fail the build if the expected call sites change.
 let app = read(path.join(android, 'assets/app.js'));

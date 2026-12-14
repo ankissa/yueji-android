@@ -8,7 +8,7 @@
 
 在「明细 → 检测漏账」多选微信支付、支付宝、招商银行或中国银行。默认使用当前查看的月份，也可选今天、近 7 天、上月或自定义日期。上次选择的来源保留在本机。无需开启后台自动记账。
 
-1. **自动扫描账单**　阅读说明，允许月记的无障碍服务，返回后重新检查授权。每个来源都需要你自行打开应用和对应账单列表，从较新的记录开始。月记只在本次检测中尝试读取所选应用的账单并向下滚动，不点击或支付。浮条可暂停、继续、停止。无法翻页时可以手动滑动。到达日期边界、列表末尾、反复未变化、离开已识别的账单、锁屏或 3 分钟超时会停止。回到月记选择下一个来源。
+1. **自动扫描账单**　允许月记的无障碍服务并返回检查授权。每个来源都需要你自行打开对应应用和账单列表，从较新记录开始。月记读取可见明细并尝试系统翻页，核对内容是否变化。微信可另勾选「允许本次微信扫描自动上滑」，默认关闭。只有识别到微信账单工具栏、月份和多行交易，且系统翻页无响应时才会在列表内尝试上滑。请勿同时操作屏幕。全程不截图、不点击或支付。浮条可暂停、继续、停止。翻页无响应时可手动滑动或暂停后继续。到达日期边界、列表末尾、离开已识别的账单、锁屏或 3 分钟超时会停止。若微信未提供可读文字，请返回月记点「如何导出账单？」并用文件补录。
 2. **导入账单文件**　点「如何导出账单？」查看各应用教程。先自行解压，再选 CSV（UTF-8 或 GB18030）、XLSX（第一张工作表）或两家银行的文字型人民币流水 PDF。PDF 需能提取日期、交易金额和余额等列，支出带负号。每次最多 12 个文件，每个不超过 8 MiB，PDF 最多 100 页，单次检测最多 5000 笔。请核对识别笔数和跳过提示。加密、扫描件及不兼容的版式请改用表格。
 3. **预览并核对**　可混用两种方式，再统一核对。核对范围包含本次检测、历史明细、手填和待确认记录。按交易日期归月，优先使用已记住的商户分类。同一来源订单或同一文件行会比对金额和方向。跨渠道还要求时间相差不超过 120 秒、商户及支付渠道或银行相符且匹配唯一。仅同日同额、时间缺失或匹配不唯一时保留给用户核对。点记录可修改日期、金额、分类和备注，取消勾选后重新计算。关闭检测会放弃未确认的结果。
 4. **一键确认补录**　明确消费和对外转出新增支出，明确重复项补充来源并保留原记录。疑似重复、本人划转、还款、退款和用途不明的转账进入待确认，可合并到候选明细、编辑入账或忽略。普通收入不补录。后台账目有变化时需重新核对。确认前不写账本。
@@ -34,7 +34,7 @@
 
 外观和震动设置只保存在当前设备的应用或浏览器中，不随账本备份和恢复。安卓遵循系统触感设置，手感因设备而异。网页版仅使用标准震动接口，iPhone Safari 等不支持的浏览器会隐藏震动开关。
 
-## iPhone 网页试用版 v1.4.2
+## iPhone 网页试用版 v1.4.3
 
 用 Safari 打开 [月记 PWA](https://ankissa.github.io/yueji-android/)，点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」选项，请保持开启。**先从主屏幕图标打开，再开始记账或导入备份**。首次打开请联网，在「我的」看到「可离线使用」后即可断网试用。联网打开会检查网页更新，新版下载完后关闭所有月记窗口再打开即可。
 
@@ -103,7 +103,7 @@ node tests/model.test.js
 
 安装 Chrome 和 playwright-core 后可运行 `node tests/updates.test.js` 检查更新弹窗、进度、取消、重试和授权交互，运行 `node tests/haptics.test.js` 检查触感的触发条件、开关和保存失败处理，运行 `node tests/theme.test.js` 检查设置页返回、主题切换和偏好保存。浏览器测试使用模拟原生接口，安装授权、系统安装器、震动手感、系统栏配色和文件选择器需要在安卓真机验证。
 
-在桌面 JDK 上测试下载逻辑时，将 Maven 的 `org.json:json:20250517` 放在 `out/json-20250517.jar`。以下测试默认离线，在最后一条命令末尾追加预期的最新版本号可实测下载和校验。追加 `1.4.2 gitee` 将要求版本和 APK 均来自 Gitee，不允许回退。正式 APK 使用 Android 自带的 JSON 库。
+在桌面 JDK 上测试下载逻辑时，将 Maven 的 `org.json:json:20250517` 放在 `out/json-20250517.jar`。以下测试默认离线，在最后一条命令末尾追加预期的最新版本号可实测下载和校验。追加 `1.4.3 gitee` 将要求版本和 APK 均来自 Gitee，不允许回退。正式 APK 使用 Android 自带的 JSON 库。
 
 Gitee 发行版与 GitHub 使用相同的正式标签、APK 文件名、文件内容及 SHA256SUMS.txt。Gitee 的公开附件列表缺少字节数和摘要，发布说明末尾需独立放两行纯文本，第一行为 `APK: <十进制字节数>`，第二行为 `SHA256: <64 位小写十六进制摘要>`。应用按固定仓库和标签构造下载地址，不接受说明中的任意链接。
 
@@ -118,7 +118,7 @@ java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.Re
 
 ```powershell
 $src = "app/src/main/java/io/github/ankissa/yueji"
-javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests "$src/Payment.java" "$src/AutoBook.java" "$src/LedgerTransactions.java" "$src/Bill.java" "$src/BillPage.java" "$src/Statement.java" "$src/Reconcile.java" tests/AutoBookTest.java tests/BillsTest.java
+javac -encoding UTF-8 --release 8 -cp out/json-20250517.jar -d out/update-tests "$src/Payment.java" "$src/AutoBook.java" "$src/LedgerTransactions.java" "$src/Bill.java" "$src/BillPage.java" "$src/BillLayout.java" "$src/Statement.java" "$src/Reconcile.java" tests/AutoBookTest.java tests/BillsTest.java
 java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.AutoBookTest
 java -ea -cp "out/update-tests;out/json-20250517.jar" io.github.ankissa.yueji.BillsTest
 node tests/automatic.test.js
