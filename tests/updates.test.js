@@ -15,7 +15,7 @@ async function test(){
       window.Ledger={
         read:()=>'',version:()=>'1.3.0',
         checkUpdate:manual=>calls.push(['check',manual]),
-        openRelease:()=>calls.push(['open']),
+        openRelease:()=>calls.push(['open']),openGitee:()=>calls.push(['gitee']),
         downloadUpdate:v=>calls.push(['download',v]),
         cancelUpdate:()=>calls.push(['cancel']),
         authorizeUpdate:()=>calls.push(['authorize'])
@@ -69,10 +69,17 @@ async function test(){
     assert.match(await status(),/正在检查/);
     await reply('');
     assert.match(await status(),/无法检查/);
+    await tap('gitee');
     await tap('releases');
     assert.deepEqual(await p.evaluate(()=>calls),[
-      ['download','1.10.0'],['cancel'],['check',true],['open']
+      ['download','1.10.0'],['cancel'],['check',true],['gitee'],['open']
     ]);
+    await p.evaluate(()=>updateChecked('1.4.2','cached',128,false,'Gitee',true));
+    assert.match(await status(),/上次发现/);
+    await p.evaluate(()=>updateChecked('1.3.0','',128,false,'Gitee',true));
+    assert.doesNotMatch(await status(),/已是最新版本/);
+    await p.evaluate(()=>updateChecked('1.3.0','',128,false,'Gitee'));
+    assert.match(await status(),/版本来源 · Gitee/);
     for(const v of ['1.3.0','1.2.3','1.2.2','1.2.1','1.2.0','1.1.9','0.99.99']){
       await tap('checkUpdate');
       await reply(v);

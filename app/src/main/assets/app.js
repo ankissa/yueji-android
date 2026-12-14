@@ -67,6 +67,10 @@ function haptic(type){
 }
 const currentVersion=native && native.version ? native.version() : '';
 let checking=false,latest='',dismissed=false,releaseNotes='',apkSize=0;
+let updateSource='',checkFailed=false;
+function releaseLinks(cls){
+  return (native.openGitee?btn('gitee','Gitee 发布页',cls):'')+btn('releases','GitHub 发布页',cls);
+}
 function isNewer(version,current){
   const valid=/^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
   if(!valid.test(version)||!valid.test(current))return false;
@@ -82,11 +86,13 @@ function updateControls(){
     notice.innerHTML=notice.hidden?'':`<b>发现月记 v${latest}</b>${btn('viewUpdate','查看更新','pill')}${btn('later',icon('close'),'square','稍后再说')}`;
   }
   if(!$('updates'))return;
-  const status=checking?'正在检查更新…':!latest||!currentVersion?'暂时无法检查更新':
+  const status=checking?'正在检查更新…':checkFailed&&newer?'上次发现 v'+latest:checkFailed||!latest||!currentVersion?'暂时无法检查更新':
     newer?'发现新版本 v'+latest:'已是最新版本';
-  const extra=newer?btn('viewUpdate','查看更新','pill'):!latest?btn('releases','发布页','pill'):'';
+  const extra=newer?btn('viewUpdate','查看更新','pill'):!latest||checkFailed?releaseLinks('pill'):'';
+  const hint=checkFailed?'本次检查失败，可稍后重试或打开发布页。':
+    (updateSource?'版本来源 · '+updateSource+'。':'')+'每天首次启动检查，优先 Gitee，失败时切换线路。';
   $('updates').innerHTML=`<div class="row"><span>${status}</span>${checking?'':btn('checkUpdate','检查更新','link')}</div>
-    ${checking?'':extra}<small>每天首次启动时检查 GitHub，账本仅保存在本机。</small>`;
+    ${checking?'':extra}<small>${esc(hint)}</small>`;
 }
 function checkUpdate(manual){
   if(checking||!native.checkUpdate)return;
@@ -94,8 +100,9 @@ function checkUpdate(manual){
   updateControls();
   try { native.checkUpdate(manual); } catch(e) { updateChecked(''); }
 }
-function updateChecked(version,notes='',size=0,announce=false){
+function updateChecked(version,notes='',size=0,announce=false,source='',failed=false){
   checking=false;
+  updateSource=source;checkFailed=failed||!version;
   if(version!==latest) dismissed=false;
   latest=version;
   releaseNotes=notes;
@@ -127,7 +134,7 @@ function updateStatus(state){
   if(!box) return;
   if(state==='authorized') return startDownload();
   const states={
-    new:['下载后会校验安装包，再由你确认安装。','立即更新'],
+    new:['下载失败时自动换线。校验安装包后，由你确认安装。','立即更新'],
     verifying:['正在校验安装包…'],
     permission:['请在系统设置中允许月记安装应用。授权后返回月记，继续安装。','去授权','authorize'],
     ready:['安装包已校验。请在系统安装窗口确认，取消后可再次安装。','继续安装'],
@@ -138,7 +145,7 @@ function updateStatus(state){
   const [message,label,action='download']=states[state];
   const fallback=['failed','invalid','blocked'].includes(state);
   box.innerHTML=`<div class="hint ${fallback?'red':''}">${message}</div>`+
-    (label?btn(action,label,'primary'):'')+(fallback?btn('releases','打开 GitHub 发布页','link'):btn('close','稍后再说','link'));
+    (label?btn(action,label,'primary'):'')+(fallback?releaseLinks('link'):btn('close','稍后再说','link'));
 }
 function notify(text) {
   $('toast').textContent=text;
@@ -384,6 +391,7 @@ function action(a,b){
   if(a==='authorize') return native.authorizeUpdate();
   if(a==='recheck'){closeSheet();return checkUpdate(true);}
   if(a==='releases') return native.openRelease();
+  if(a==='gitee'&&native.openGitee) return native.openGitee();
   if(a==='close') return closeSheet();
   if(a==='today') return changeMonth(day.slice(0,7));
   if(a==='prev'||a==='next') return changeMonth(Book.shift(month,a==='prev'?-1:1));

@@ -174,28 +174,40 @@ public final class MainActivity extends Activity {
                 String day = LocalDate.now().toString();
                 boolean fresh = manual || !day.equals(prefs.getString("checkedDay",""));
                 Release result = null;
+                boolean offline=false;
                 try {
-                    String json;
-                    if (fresh) {
-                        prefs.edit().putString("checkedDay",day).remove("metadata").apply();
-                        json = Release.fetch();
-                    } else json = prefs.getString("metadata","");
-                    result = Release.parse(json);
-                    if (fresh) prefs.edit().putString("metadata",json).apply();
-                } catch (Exception ignored) { /* Keep offline bookkeeping usable. */ }
+                    result=Release.parse(prefs.getString("metadata",""),prefs.getBoolean("gitee",false));
+                }catch(Exception ignored){fresh=true;}
+                if(fresh)try{
+                    Release.Checked check=Release.fetch(Release::read,version(),result);
+                    result=check.release;
+                    prefs.edit().putString("checkedDay",day).putString("metadata",check.raw)
+                            .putBoolean("gitee",result.gitee).apply();
+                }catch(Exception unavailable){
+                    offline=true;
+                    prefs.edit().remove("checkedDay").apply();
+                }
                 Release release = result;
+                boolean failed=offline, announce=fresh&&!offline;
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     available = release;
                     String args = release==null ? "''" : JSONObject.quote(release.version)+","
-                            +JSONObject.quote(release.notes)+","+release.size+","+fresh;
+                            +JSONObject.quote(release.notes)+","+release.size+","+announce+","
+                            +JSONObject.quote(release.gitee?"Gitee":"GitHub")+","+failed;
                     web.evaluateJavascript("updateChecked("+args+")",null);
                 });
             });
         }
         @JavascriptInterface public void openRelease() {
+            browseRelease(Release.PAGE);
+        }
+        @JavascriptInterface public void openGitee() {
+            browseRelease(Release.GITEE_PAGE);
+        }
+        private void browseRelease(String page) {
             runOnUiThread(() -> {
-                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Release.PAGE+"latest"))); }
+                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page+"latest"))); }
                 catch (RuntimeException e) { message("无法打开发布页，请检查浏览器"); }
             });
         }
@@ -296,7 +308,7 @@ public final class MainActivity extends Activity {
                 } catch (RuntimeException e) { updateStatus("blocked"); }
             });
         } catch (Exception e) {
-            String state = failure;
+            String state = e instanceof Release.InvalidFile?"invalid":failure;
             runOnUiThread(() -> { if (generation==request) updateStatus(state); });
         } finally {
             if (part!=null) part.delete();
