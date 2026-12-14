@@ -7,7 +7,6 @@ import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
-import android.util.AtomicFile;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsetsController;
@@ -32,7 +31,10 @@ public final class MainActivity extends Activity {
     private WebView web;
     private FrameLayout frame;
     private SharedPreferences preferences;
-    private AtomicFile book;
+    private LedgerStore store;
+    private final Runnable changed=()->runOnUiThread(()->{
+        if(this.resumed && !isDestroyed()) web.evaluateJavascript("window.refreshAuto && refreshAuto()",null);
+    });
     private byte[] pending;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final int ALLOW_INSTALL = 3;
@@ -43,7 +45,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        book = new AtomicFile(new File(getFilesDir(), "ledger.json"));
+        store=LedgerStore.get(this);
         preferences = getSharedPreferences("preferences", MODE_PRIVATE);
         frame = new FrameLayout(this);
         web = new WebView(this);
@@ -130,24 +132,17 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        @JavascriptInterface public synchronized String read() {
-            try { return new String(book.readFully(), StandardCharsets.UTF_8); }
-            catch (FileNotFoundException e) { return book.getBaseFile().exists() ? "error" : ""; }
-            catch (IOException e) { return "error"; }
-        }
-        @JavascriptInterface public synchronized boolean write(String value) {
-            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > LIMIT) return false;
-            FileOutputStream stream = null;
-            try {
-                stream = book.startWrite();
-                stream.write(bytes);
-                book.finishWrite(stream);
-                return true;
-            } catch (IOException e) {
-                if (stream != null) book.failWrite(stream);
-                return false;
-            }
+        @JavascriptInterface public String read() { return store.snapshot(); }
+        @JavascriptInterface public String change(String cmd,String revision) { return store.change(cmd,revision); }
+        @JavascriptInterface public String autoStatus() { return store.status(); }
+        @JavascriptInterface public boolean autoOption(String key,boolean value) { return store.option(key,value); }
+        @JavascriptInterface public String autoDemo() { return LedgerTransactions.demo(); }
+        @JavascriptInterface public void autoSettings(boolean pages) {
+            runOnUiThread(()-> {
+                try {
+                    startActivity(new Intent(pages?Settings.ACTION_ACCESSIBILITY_SETTINGS:Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch(RuntimeException e) { message("请在系统设置中搜索通知使用权或无障碍"); }
+            });
         }
         @JavascriptInterface public void backup(String content, boolean csv) {
             runOnUiThread(() -> {
@@ -346,10 +341,14 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        store.observer=changed;
+        store.rebind();
+        changed.run();
         if (web != null) web.evaluateJavascript("window.refreshDay && refreshDay()",null);
     }
     @Override protected void onPause() {
         resumed = false;
+        if(store.observer==changed) store.observer=null;
         super.onPause();
     }
     @Override public void onBackPressed() {

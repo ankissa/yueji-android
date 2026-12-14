@@ -1,4 +1,5 @@
 <resources>
+    <string name="receipt_description">仅在月记内开启后，尝试读取微信、支付宝付款成功页的商户和实付金额，用于本机记账。无需截图或操作屏幕。可随时关闭。</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#F5F6F2</item>

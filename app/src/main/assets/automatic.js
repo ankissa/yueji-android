@@ -1,0 +1,137 @@
+'use strict';
+// Loaded only in the APK. The portable book deliberately excludes the private inbox and matching history.
+window.Automation=(()=>{
+  const labels={wx:'微信支付',ali:'支付宝',boc:'中国银行',cmb:'招商银行',
+    wxPage:'微信成功页',aliPage:'支付宝成功页',bocWx:'中行公众号',cmbWx:'招行公众号'};
+  let revision='',pending=[],memory={},dirty=false;
+  const time=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
+  const sources=r=>r.sources.map(k=>labels[k]).join('、');
+  const info=r=>`<div class="hint receipt">${esc([r.channel,r.bank,r.merchant].filter(Boolean).join(' · '))}
+      <small>${esc(time(r.time))} · ${esc(sources(r))}</small></div>`;
+  function load(raw){
+    const s=JSON.parse(raw);
+    revision=s.revision;
+    pending=s.pending;
+    memory=s.memory;
+    dirty=false;
+  }
+  function reload(){
+    const raw=native.read();
+    data=Book.parse(raw);
+    load(raw);
+  }
+  function refresh(){
+    if(!data) return;
+    if(!$('overlay').hidden || document.activeElement && document.activeElement.matches('input')){dirty=true;return;}
+    try { reload(); render(); } catch(e){notify('刷新失败，请检查本机存储');}
+  }
+  function commit(cmd){
+    const result=native.change(JSON.stringify(cmd),revision);
+    if(result==='stale'){
+      reload();
+      if(cmd.op==='restore'||cmd.pending||cmd.op==='merge'||cmd.op==='ignore') closeSheet();
+      render();
+      notify('后台账单有更新，请核对后再确认');
+      return false;
+    }
+    if(result!=='ok') throw Error('storage');
+    reload();
+    return true;
+  }
+  const toggle=(key,title,on,sub='')=>`<button class="entry" role="switch" aria-checked="${!!on}" data-act="auto:toggle:${key}"><span>${title}${sub?'<small>'+sub+'</small>':''}</span></button>`;
+  const link=(key,title,detail='')=>btn('auto:'+key,`<span>${title}</span><small>${esc(detail)}</small>${icon('next')}`,'entry');
+  const status=()=>JSON.parse(native.autoStatus());
+  const notice=()=>pending.length?btn('auto:pending',`<span>${pending.length} 笔待确认 · 未计入收支</span>${icon('next')}`,'autoNotice'):'';
+  const entry=()=>`<section class="card preferences">${link('settings','自动记账',status().enabled?'已开启':'未开启')}</section>`;
+  function settings(){
+    const s=status();
+    return `<header class="row settingsTitle">${btn('back',icon('prev'),'square','返回设置')}<h2>自动记账</h2></header>
+      <section class="card autoCard">
+        ${toggle('enabled','自动记账',s.enabled,'明确的消费自动入账，存疑的等你确认')}
+        ${link('notifications','通知使用权',s.access?s.listening?'已连接':'等待连接':'去授权')}
+        ${toggle('pages','补读付款成功页',s.pages,'可选 · 仅微信支付和支付宝')}
+        ${s.pages||s.pageService?link('accessibility','系统无障碍服务',s.pageService?'已连接':'去授权'):''}
+        <div class="hint">${!s.enabled?'已暂停采集，已记账目保留。':!['wx','ali','boc','cmb'].some(k=>s[k])?'请在下方选择支付渠道。':!s.listening||!s.access?'通知监听未连接，请检查系统授权。':'正在监听所选支付通知。'}${s.pages&&s.enabled&&!s.pageService?' 页面辅助未连接。':''}</div>
+      </section>
+      <section class="card autoCard"><h2>支付渠道</h2>
+        ${['wx','ali','boc','cmb'].map(k=>toggle(k,labels[k],s[k],k==='boc'||k==='cmb'?'银行 App 扣款通知':'')+
+          (s[k]&&(k==='boc'||k==='cmb')?toggle(k+'Wx',labels[k+'Wx'],s[k+'Wx'],'通过微信接收，单独提醒先待确认'):'')).join('')}
+      </section>
+      <section class="card autoCard"><h2>账单管理</h2>
+        ${link('pending','待确认账单',pending.length+' 笔')}
+        ${link('history','自动记账记录') }${link('memory','商户分类记忆',Object.keys(memory).length+' 条')}
+      </section>
+      <section class="card autoCard"><h2>帮助与诊断</h2>
+        ${link('guide','权限设置教程') }${link('demo','模拟识别测试')}
+        <p>最近处理 · ${s.at?esc(time(s.at)+' '+s.last):'暂无记录'}</p>
+      </section>`;
+  }
+  const preview=(r)=>`<b>${r.amount?'¥'+money(r.amount):'金额待填'}</b> · ${esc(r.merchant||r.channel||r.bank||'商户未知')}<small>${esc(time(r.time))} · ${esc(sources(r))}</small>`;
+  function check(i){
+    const r=pending[i];
+    const matches=(r.candidates||[]).map(uid=>data.rows.findIndex(row=>row.uid===uid)).filter(j=>j>=0);
+    openSheet('核对提醒',`<p>${esc(r.reason)} · ${r.amount?'¥'+money(r.amount):'金额待填'}</p>${info(r)}
+      ${matches.map(j=>{
+        const d=data.rows[j];
+        return `<p>已有记录 · ${esc(d.note||d.cat)} · ¥${money(d.amount)}</p>${info(d.auto)}
+          ${btn('auto:merge:'+i+':'+j,'合并到这笔记录','link')}`;
+      }).join('')}
+      ${btn('auto:review:'+i,matches.length?'作为独立消费编辑':'编辑并确认','primary')}
+      ${btn('auto:ignore:'+i,'忽略这条提醒','link')}`);
+  }
+  function action(key){
+    const [a,b,c]=key.split(':');
+    const s=status(),r=pending[+b];
+    const keys=Object.keys(memory);
+    function set(k,value){
+      if(!native.autoOption(k,value)) return notify('设置未保存');
+      closeSheet();render();
+    }
+    if(a==='settings'){page=5;render();window.scrollTo(0,0);return;}
+    if(a==='guide') return openSheet('开启自动记账',`<p>1. 开启自动记账，选择要识别的渠道。银行公众号需要单独打开。</p>
+      <p>2. 点「通知使用权」，在系统设置中允许月记读取通知。请确保支付应用已允许发送通知，且提醒中有金额。</p>
+      <p>3. 如需补充识别，可开启「补读付款成功页」并在无障碍设置里启用月记。系统或支付应用可能限制读取。</p>
+      <p>4. 返回本页检查连接。模拟测试仅检查解析和合并逻辑。未收到的信息无法补录，请定期对账。</p>
+      <p>可随时暂停采集。要撤销系统权限，请分别进入通知使用权、无障碍设置关闭月记。</p>`);
+    if(a==='toggle'){
+      if(!s[b]&&(b==='enabled'||b==='pages')){
+        const pages=b==='pages';
+        return openSheet(pages?'补读付款成功页':'开启自动记账',`<p>${pages?
+          '无障碍服务有读取屏幕内容的能力。月记仅在已选微信、支付宝的特定付款结果窗口读取成功标志、商户和金额等交易字段，不截图、不操作屏幕。':
+          '系统通知使用权可接触其他通知。月记只解析选定渠道的支付提醒，提取金额、商户、时间和支付方式。明确消费会自动写入账本。'}</p>
+          <p>仅在本机处理，不保存原始通知或页面。随时可以关闭本功能并在系统中撤销授权。</p>
+          ${btn('auto:enable:'+b,'同意并开启','primary')}${btn('close','取消','link')}`);
+      }
+      return set(b,!s[b]);
+    }
+    if(a==='enable') return set(b,true);
+    if(a==='notifications'||a==='accessibility'){
+      const pages=a==='accessibility';
+      if(!s[pages?'pages':'enabled'] && !(pages?s.pageService:s.access)) return notify('请先开启对应功能并阅读授权说明');
+      return native.autoSettings(pages);
+    }
+    if(a==='demo') return openSheet('模拟识别测试','<p>'+esc(native.autoDemo())+'</p><p>使用模拟数据，不会写入账本。此测试无法验证手机是否收到真实通知。</p>');
+    if(a==='pending') return openSheet('待确认账单',pending.map((x,i)=>btn('auto:check:'+i,`<span>${preview(x)}<small>${esc(x.reason)}</small></span>${icon('next')}`,'entry')).join('')||'<p>暂无待确认账单</p>');
+    if(a==='check') return check(+b);
+    if(a==='review') return editor(-1,{...r,note:r.merchant,date:Book.today(new Date(r.time))});
+    if(a==='history'){
+      const list=data.rows.map((row,i)=>({row,i})).filter(x=>x.row.auto).sort((x,y)=>y.row.auto.time-x.row.auto.time);
+      const n=+b||0;
+      return openSheet('自动记账记录',list.slice(n,n+50).map(({row,i})=>btn('edit'+i,`<span>${preview({...row.auto,amount:row.amount})}</span>${icon('next')}`,'entry')).join('')+
+        (n+50<list.length?btn('auto:history:'+(n+50),'下一页','link'):'')||'<p>暂无记录</p>');
+    }
+    if(a==='memory') return openSheet('商户分类记忆',keys.length?
+      keys.map((k,i)=>btn('auto:forget:'+i,`<span>${esc(k)} · ${esc(memory[k])}</span><small>移除</small>`,'entry')).join('')+btn('auto:askClear','清除全部分类记忆','link red'):
+      '<p>修改自动账单的支出分类后，下次将为同一商户使用你选的分类。</p>');
+    if(a==='askClear') return openSheet('清除分类记忆？','<p>已记账单不受影响。</p>'+btn('auto:clear','确认清除','primary danger'));
+    const cmd={op:a,id:a==='forget'?keys[+b]:r?r.uid:''};
+    if(a==='merge') cmd.target=data.rows[+c].uid;
+    try {
+      if(commit(cmd)){closeSheet();render();notify(a==='merge'?'已合并，未增加支出':'已处理');}
+    } catch(e){notify('未保存，请检查存储空间');}
+  }
+  const afterClose=()=>{if(dirty) Promise.resolve().then(refresh);};
+  document.addEventListener('focusout',afterClose);
+  return {load,commit,entry,settings,action,info,notice,refresh,afterClose};
+})();
+function refreshAuto(){ if(automation) automation.refresh(); }

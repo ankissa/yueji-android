@@ -38,6 +38,7 @@ const field=(id,label,value,attrs='')=>`<label>${label}<input id="${id}" value="
 let day=Book.today(), month=day.slice(0,7), page=0, data, st, query='', searching=false, price=0;
 let editing=-1,kind='out',timer,restoreData=null, shown=80,calculator;
 const native=window.Ledger;
+const automation=native && native.change && window.Automation;
 const themes={system:'跟随系统',light:'浅色',dark:'深色'};
 const darkMedia=matchMedia('(prefers-color-scheme: dark)');
 let theme='system';
@@ -156,12 +157,16 @@ function closeSheet(){
   $('sheet').innerHTML='';
   document.body.classList.remove('lock');
   restoreData=null;
+  if(automation) automation.afterClose();
 }
-function save(next,msg,target=month) {
+function save(next,msg,target=month,cmd=null) {
   try {
     const raw=JSON.stringify(next);
     Book.parse(raw);
-    if (!native.write(raw)) throw Error();
+    if(automation){
+      if(!automation.commit(cmd)) return false;
+      next=data;
+    } else if (!native.write(raw)) throw Error();
   } catch(e) {notify('未保存，请检查剩余空间和账本大小');return false;}
   data=next;
   if(month!==target) price=0;
@@ -202,6 +207,7 @@ function home() {
   return `<section class="hero">${art}<div class="front"><div class="fine">月支出 · 元</div><div class="big">${money(st.cost)}</div>
   <div class="numbers"><span>收入 <b>${money(st.income)}</b></span><span>结余 <b>${money(total)}</b></span></div>
   ${btn('limit',budget?`<span>预算${st.cost>budget?'超出':'剩余'} ¥${money(Math.abs(budget-st.cost))}</span><i><em style="width:${Math.min(100,100*st.cost/budget)}%"></em></i>${icon('next')}`:`<span>为这个月设置预算</span>${icon('next')}`,'budgetline')}</div></section>
+  ${automation?automation.notice():''}
   <div class="row heading"><h2>收支明细 <small>${st.rows.length} 笔</small></h2>${btn('search',icon(searching?'close':'search'),'square',searching?'关闭搜索':'搜索')}</div>
   ${searching?`<input type="search" id="query" placeholder="搜索本月类别、备注或金额" value="${esc(query)}">`:''}
   <div id="rows">${transactions()}</div>`;
@@ -219,7 +225,7 @@ function transactions(){
     const income=r.kind==='in', idx=cats.out.indexOf(r.cat);
     const type=income?'wallet':(catIcons.out[idx]||'tag');
     html+=btn('edit'+r.id,`<i class="badge" style="color:${income?tones[0]:tones[idx]||tones[7]}">${icon(type)}</i>
-    <span>${esc(r.cat)}${r.note?`<small>${esc(r.note)}</small>`:''}</span><b class="${income?'green':''}">${income?'+':'−'}${money(r.amount)}</b>`,'entry');
+    <span>${esc(r.cat)}${r.auto?'<small class="autoMark">自动</small>':''}${r.note?`<small>${esc(r.note)}</small>`:''}</span><b class="${income?'green':''}">${income?'+':'−'}${money(r.amount)}</b>`,'entry');
   });
   return html+'</section>'+(shown<rows.length?btn('more','加载更多','link'):'');
 }
@@ -264,6 +270,7 @@ function profile(){
 }
 function settings(){
   return `<header class="row settingsTitle">${btn('back',icon('prev'),'square','返回我的')}<h2>设置</h2></header>
+  ${automation?automation.entry():''}
   <section class="card" role="radiogroup" aria-labelledby="appearance"><h2 id="appearance">外观</h2>
     ${Object.entries(themes).map(([mode,label])=>`<label class="entry themeOption">
       ${icon(mode)}<span>${label}</span><input type="radio" name="theme" value="${mode}" ${mode===theme?'checked':''}>
@@ -275,7 +282,8 @@ function settings(){
     </button></section>`:''}`;
 }
 function render(){
-  $('nav').hidden=page===4;
+  $('nav').hidden=page>=4;
+  if(page===5 && automation){ $('app').innerHTML=automation.settings(); return; }
   if(page===4){
     $('app').innerHTML=settings();
     return;
@@ -318,12 +326,14 @@ function keypad(date){
     ${digit('.')}${digit(0)}${btn('keyback',icon('backspace'),'','退格')}${btn('save','完成','done')}
   </div>`;
 }
-function editor(id){
+let reviewing=null;
+function editor(id,draft=null){
+  reviewing=draft;
   editing=id;
-  const r=data.rows[id]||{date:day.startsWith(month)?day:month+'-01',cat:'餐饮',note:'',kind:'out',amount:0};
+  const r=draft||data.rows[id]||{date:day.startsWith(month)?day:month+'-01',cat:'餐饮',note:'',kind:'out',amount:0};
   kind=r.kind;
   calculator=Book.calculator(r.amount);
-  openSheet(id<0?'记一笔':'编辑记录',`<div id="kinds"></div>
+  openSheet(draft?'确认记账':id<0?'记一笔':'编辑记录',`${automation && (r.auto||draft)?automation.info(r.auto||draft):''}<div id="kinds"></div>
   <div id="categories"></div>
   <div class="details">
     <label>${icon('edit')}<input id="cat" aria-label="自定义类别" maxlength="12" placeholder="类别" value="${esc(r.cat)}"></label>
@@ -343,15 +353,17 @@ function restoreBook(raw){
   try {
     restoreData=Book.parse(raw);
     openSheet('恢复账本',`<p>用备份中的 ${restoreData.rows.length} 笔记录、${Object.keys(restoreData.budgets).length} 个月预算替换本机全部 ${data.rows.length} 笔记录和预算。建议先备份现有账本。</p>${btn('confirmRestore','确认替换全部数据','primary danger')}${btn('close','取消','link')}`);
+    if(automation) $('sheet').querySelector('p').append(' 本机待确认提醒将清空，商户分类记忆保留。');
   } catch(e) { notify('无法识别备份，原账本未改动'); }
 }
 function back(){
   if(!$('overlay').hidden) closeSheet();
   else if(searching){query='';searching=false;render();}
-  else if(page){page=page===4?3:0;render();window.scrollTo(0,0);}
+  else if(page){page=page>=4?page-1:0;render();window.scrollTo(0,0);}
   else native.closeApp();
 }
 function action(a,b){
+  if(automation && a.startsWith('auto:')) return automation.action(a.slice(5));
   if(a==='settings'){page=4;render();window.scrollTo(0,0);return;}
   if(a==='back') return back();
   if(a==='haptics'){
@@ -411,15 +423,17 @@ function action(a,b){
     if(error) return notify(error);
     if(!cat||!Book.validDate(date)) return notify('请检查类别和日期');
     const rows=data.rows.slice();
-    rows[editing<0?rows.length:editing]={date,kind,cat,note,amount};
+    const old=data.rows[editing],row={date,kind,cat,note,amount};
+    rows[editing<0?rows.length:editing]={...old,...row};
     const oldPage=page;page=0;
-    const saved=save({...data,rows},editing<0?'已记一笔':'已保存修改',date.slice(0,7));
+    const saved=save({...data,rows},editing<0?'已记一笔':'已保存修改',date.slice(0,7),
+      {op:'save',row,id:reviewing?reviewing.uid:old?old.uid:'',pending:!!reviewing});
     if(!saved) page=oldPage;
     else {haptic('confirm');window.scrollTo(0,0);}
     return;
   }
   if(a==='delete'){openSheet('确认删除这笔记录？',btn('confirmDelete','删除记录','primary danger')+btn('close','取消','link'));return;}
-  if(a==='confirmDelete') return save({...data,rows:data.rows.filter((r,id)=>id!==editing)},'记录已删除');
+  if(a==='confirmDelete') return save({...data,rows:data.rows.filter((r,id)=>id!==editing)},'记录已删除',month,{op:'delete',id:data.rows[editing].uid});
   if(a==='search'){searching=!searching;query='';render();if(searching)$('query').focus();return;}
   if(a==='more'){shown+=80;$('rows').innerHTML=transactions();return;}
   if(a==='limit'){
@@ -431,7 +445,7 @@ function action(a,b){
     if(a==='unset') delete budgets[month];
     else if(!v) return notify('请填写有效的正金额');
     else budgets[month]=v;
-    return save({...data,budgets},'预算已更新');
+    return save({...data,budgets},'预算已更新',month,{op:'budget',budgets});
   }
   if(a==='calc'||a==='cancelPrice'){
     const value=Book.cents($('price').value.trim());
@@ -441,7 +455,7 @@ function action(a,b){
   if(a==='backup') return native.backup(JSON.stringify(data),false);
   if(a==='csv') return native.backup(Book.csv(data),true);
   if(a==='restore') return native.restore();
-  if(a==='confirmRestore'&&restoreData) return save(restoreData,'已恢复备份');
+  if(a==='confirmRestore'&&restoreData) return save(restoreData,'已恢复备份',month,{op:'restore',data:restoreData});
 }
 document.addEventListener('click',e=>{
   if(e.target===$('overlay'))return closeSheet();
@@ -467,6 +481,7 @@ document.addEventListener('input',e=>{
 try {
   const raw=native.read();
   data=raw?Book.parse(raw):Book.empty();
+  if(automation) automation.load(raw);
   render();
   setInterval(refreshDay,60000);
 } catch(e) {

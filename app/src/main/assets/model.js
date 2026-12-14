@@ -57,11 +57,26 @@ const Book = (() => {
       if (!monthOK(m) || !amountOK(b.budgets[m])) throw Error('budget');
       out.budgets[m]=b.budgets[m];
     }
-    for (const {date,kind,cat,amount,note} of b.rows) {
+    const ids=new Set();
+    for (const {date,kind,cat,amount,note,uid,auto} of b.rows) {
       if (!validDate(date) || !['in','out'].includes(kind) || !amountOK(amount)
         || typeof note!=='string' || note.length>100 || typeof cat!=='string'
         || !cat.trim() || cat.length>12) throw Error('row');
-      out.rows.push({date,kind,cat,amount,note});
+      const row={date,kind,cat,amount,note};
+      if(uid!==undefined){
+        if(typeof uid!=='string' || !/^[\w-]{1,64}$/.test(uid) || ids.has(uid)) throw Error('uid');
+        row.uid=uid;
+        ids.add(uid);
+      }
+      if(auto!==undefined){
+        const {time,merchant,channel,bank,sources}=auto;
+        if(!Number.isSafeInteger(time) || time<0 || time>7258118400000 ||
+           ![merchant,channel,bank].every(s=>typeof s==='string' && s.length<=100) ||
+           !Array.isArray(sources) || sources.length>8 ||
+           !sources.every(s=>['wx','ali','boc','cmb','wxPage','aliPage','bocWx','cmbWx'].includes(s))) throw Error('source');
+        row.auto={time,merchant,channel,bank,sources};
+      }
+      out.rows.push(row);
     }
     return out;
   }

@@ -58,10 +58,11 @@ async function test(engine, url) {
     await p.locator('#dismiss').tap();
     await tap('nav3');
     await p.waitForFunction(()=>document.querySelector('#updates')?.textContent.includes('可离线使用'));
-    assert.match(await p.textContent('main'),/1\.3\.0/);
+    assert.match(await p.textContent('main'),/1\.4\.0/);
     assert.doesNotMatch(await p.textContent('main'),/下载更新|APK/);
     await point('profile');
     await tap('settings');
+    assert.doesNotMatch(await p.textContent('main'),/自动记账/);
     assert.equal(await p.getByRole('switch',{name:'按键震动'}).count(),0);
     assert(await p.getByRole('radio',{name:'跟随系统'}).isChecked());
     const themed = mode => p.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);

@@ -20,7 +20,8 @@ try {
     New-Item -ItemType Directory -Path "$dir/classes","$dir/dex" | Out-Null
     Invoke-BuildStep "$bt/aapt2.exe" @('compile','--dir',"$src/res",'-o',"$dir/res.zip")
     Invoke-BuildStep "$bt/aapt2.exe" @('link','-o',"$dir/raw.apk",'-I',$android,'--manifest',"$src/AndroidManifest.xml",'-A',"$src/assets","$dir/res.zip")
-    Invoke-BuildStep "javac.exe" @('-encoding','UTF-8','--release','8','-classpath',$android,'-sourcepath',"$src/java",'-d',"$dir/classes","$src/java/io/github/ankissa/yueji/MainActivity.java")
+    $sources = (Get-ChildItem -LiteralPath "$src/java/io/github/ankissa/yueji" -Filter '*.java').FullName
+    Invoke-BuildStep "javac.exe" (@('-encoding','UTF-8','--release','8','-classpath',$android,'-sourcepath',"$src/java",'-d',"$dir/classes") + $sources)
     Invoke-BuildStep "jar.exe" @('cf',"$dir/code.jar",'-C',"$dir/classes",'.')
     Invoke-BuildStep "java.exe" @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--release','--lib',$android,'--min-api','26','--output',"$dir/dex","$dir/code.jar")
     Invoke-BuildStep "jar.exe" @('uf',"$dir/raw.apk",'-C',"$dir/dex",'classes.dex')
