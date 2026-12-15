@@ -22,6 +22,14 @@ window.Automation=(()=>{
     load(raw);
   }
   const links=[];
+  const shownDuplicates=new Set();
+  const duplicate=r=>r.candidates&&r.candidates.length;
+  function promptDuplicate(){
+    if(links.length||page!==0||!$('overlay').hidden||searching||document.activeElement&&document.activeElement.matches('input,textarea'))return false;
+    const i=pending.findIndex(r=>duplicate(r)&&!shownDuplicates.has(r.uid));
+    if(i<0)return false;
+    check(i);return true;
+  }
   function route(){
     while(links.length){
       const uid=links.shift();
@@ -41,6 +49,7 @@ window.Automation=(()=>{
   }
   function refresh(){
     if(!data) return;
+    if(bills)bills.refreshAccess();
     const before=links.length;
     receiveLinks();
     if(!$('overlay').hidden || document.activeElement && document.activeElement.matches('input')){
@@ -48,12 +57,12 @@ window.Automation=(()=>{
       if(links.length>before) notify('已保留当前内容，关闭后查看通知账单');
       return;
     }
-    try { reload(); if(links.length) route(); else render(); } catch(e){notify('刷新失败，请检查本机存储');}
+    try { reload(); if(links.length) route(); else {render();promptDuplicate();} } catch(e){notify('刷新失败，请检查本机存储');}
   }
   document.addEventListener('DOMContentLoaded',()=>{
     if(!window.Ledger || !data) return;
     receiveLinks();
-    if(links.length) refresh();
+    if(links.length) refresh();else promptDuplicate();
   });
   function commit(cmd){
     const result=native.change(JSON.stringify(cmd),revision);
@@ -72,6 +81,8 @@ window.Automation=(()=>{
   const toggle=(key,title,on,sub='')=>`<button class="entry" role="switch" aria-checked="${!!on}" data-act="auto:toggle:${key}"><span>${title}${sub?'<small>'+sub+'</small>':''}</span></button>`;
   const link=(key,title,detail='')=>btn('auto:'+key,`<span>${title}</span><small>${esc(detail)}</small>${icon('next')}`,'entry');
   const status=()=>JSON.parse(native.autoStatus());
+  const pageHelp=s=>s.pageGrant==='enabled'?'已授权，正在等待系统连接。若长时间未连接，请允许月记自启动和后台运行，检查省电限制。':
+    s.pageGrant==='disabled'?'系统无障碍开关已关闭，需要你在系统设置中重新开启。':'暂未连接，请在系统设置中检查月记的无障碍开关。';
   const notice=()=>pending.length?btn('auto:pending',`<span>${pending.length} 笔待确认 · 未计入收支</span>${icon('next')}`,'autoNotice'):'';
   const entry=()=>`<section class="card preferences">${link('settings','自动记账',status().enabled?'已开启':'未开启')}</section>`;
   function settings(){
@@ -82,7 +93,8 @@ window.Automation=(()=>{
         ${link('notifications','通知使用权',s.access?s.listening?'已连接':'等待连接':'去授权')}
         ${link('background','开机恢复与后台运行',!s.enabled?'已暂停':!s.access?'未授权':s.listening?'监听中':'等待连接')}
         ${toggle('pages','补读付款成功页',s.pages,'可选 · 仅微信支付和支付宝')}
-        ${s.pages||s.pageService?link('accessibility','系统无障碍服务',s.pageService?'已连接':'去授权'):''}
+        ${link('accessibility','系统无障碍服务',s.pageService?'已连接':s.pageGrant==='enabled'?'已授权 · 等待连接':s.pageGrant==='disabled'?'未开启':'检查状态')}
+        ${!s.pageService&&(s.pages||s.pageGrant==='enabled')?'<p>'+pageHelp(s)+'</p>':''}
         <div class="hint">${!s.enabled?'已暂停采集，已记账目保留。':!['wx','ali','boc','cmb'].some(k=>s[k])?'请在下方选择支付渠道。':!s.listening||!s.access?'通知监听未连接，请检查系统授权。':'正在监听所选支付通知。'}${s.pages&&s.enabled&&!s.pageService?' 页面辅助未连接。':''}</div>
       </section>
       <section class="card autoCard">
@@ -109,6 +121,27 @@ window.Automation=(()=>{
   function check(i){
     const r=pending[i];
     const matches=(r.candidates||[]).map(uid=>data.rows.findIndex(row=>row.uid===uid)).filter(j=>j>=0);
+    if(duplicate(r)){
+      shownDuplicates.add(r.uid);
+      const others=pending.filter(x=>r.candidates.includes(x.uid));
+      const remaining=pending.filter(x=>duplicate(x)&&!shownDuplicates.has(x.uid)).length;
+      return openSheet('疑似重复，是否同一笔？',`
+        <p>新识别 · 尚未计入收支</p><div class="compare">${preview(r)}</div>
+        ${matches.map(j=>{
+          const d=data.rows[j];
+          return `<p>已有记录</p><div class="compare"><b>¥${money(d.amount)}</b> · ${esc(d.note||d.cat)}
+            <small>${esc(d.date)} · ${esc(d.cat)}</small>
+            ${d.auto?`<small>${esc(when(d.auto))} · ${esc(sources(d.auto))}</small>`:''}
+            ${btn('auto:merge:'+i+':'+j,'同一笔，合并到此记录','link')}</div>`;
+        }).join('')}
+        ${others.map(d=>`<p>另一笔待确认 · 可先核对这笔再合并</p><div class="compare">${preview(d)}
+          ${btn('auto:check:'+pending.indexOf(d),'核对这笔待确认记录','link')}</div>`).join('')}
+        ${!matches.length&&!others.length?'<p>原候选记录已处理或删除，请核对后再决定。</p>':''}
+        ${btn('auto:review:'+i,'不同交易，单独编辑入账','primary')}
+        ${btn('close','暂时跳过，保留在待确认','link')}
+        ${remaining?btn('auto:defer','其余 '+remaining+' 笔稍后一起核对','link'):''}
+        ${btn('auto:ignore:'+i,'忽略这条提醒','link red')}`);
+    }
     openSheet('核对提醒',`<p>${esc(r.reason)} · ${r.amount?'¥'+money(r.amount):'金额待填'}</p>${info(r)}
       ${matches.map(j=>{
         const d=data.rows[j];
@@ -130,7 +163,7 @@ window.Automation=(()=>{
     if(a==='background') return openSheet('开机恢复与后台运行',
       '<p>开启自动记账并授权通知使用权后，重启并首次解锁时，月记会尝试恢复监听。无需打开界面，也不会显示常驻通知。</p>'+
       '<p>若重启后漏记，请在系统设置中搜索「自启动」并允许月记启动，检查电池设置是否限制后台运行。强行停止后请重新打开月记。</p>'+
-      '<p>无障碍服务需单独授权。监听中断期间错过的交易，可在明细中检测漏账。</p>'+btn('auto:appInfo','打开应用信息','primary'));
+      '<p>从最近任务划掉应用后若服务经常中断，可在最近任务中锁定月记，允许自启动和后台运行。无障碍开关归系统管理，月记无法自行开启。错过的交易可用账单截图核对。</p>'+btn('auto:appInfo','打开应用信息','primary'));
     if(a==='appInfo'){closeSheet();return native.backgroundSettings();}
     if(a==='alertAccess') return native.alertAccess(!s.canPost);
     if(a==='guide') return openSheet('开启自动记账',`<p>1. 开启自动记账，选择要识别的渠道。银行公众号需要单独打开。</p>
@@ -161,11 +194,17 @@ window.Automation=(()=>{
     }
     if(a==='notifications'||a==='accessibility'){
       const pages=a==='accessibility';
-      if(!s[pages?'pages':'enabled'] && !(pages?s.pageService:s.access)) return notify('请先开启对应功能并阅读授权说明');
+      if(pages&&!s.pages&&!s.pageService)return openSheet('系统无障碍服务','<p>'+pageHelp(s)+'</p><p>仅在你启动扫描时读取所选账单页面。补读付款成功页需单独开启。也可不授权，直接导入账单截图。</p>'+btn('auto:openAccess','查看无障碍设置','primary')+btn('auto:appInfo','检查后台运行限制','link'));
+      if(!pages&&!s.enabled&&!s.access)return notify('请先开启对应功能并阅读授权说明');
       return native.autoSettings(pages);
     }
+    if(a==='openAccess'){closeSheet();return native.autoSettings(true);}
     if(a==='demo') return openSheet('模拟识别测试','<p>'+esc(native.autoDemo())+'</p><p>使用模拟数据，不会写入账本。此测试无法验证手机是否收到真实通知。</p>');
     if(a==='pending') return openSheet('待确认账单',pending.map((x,i)=>btn('auto:check:'+i,`<span>${preview(x)}<small>${esc(x.reason)}</small></span>${icon('next')}`,'entry')).join('')||'<p>暂无待确认账单</p>');
+    if(a==='defer'){
+      pending.filter(duplicate).forEach(x=>shownDuplicates.add(x.uid));
+      return closeSheet();
+    }
     if(a==='check') return check(+b);
     if(a==='review') return editor(-1,{...r,note:r.note||r.merchant,date:Book.today(new Date(r.time))});
     if(a==='history'){
@@ -184,8 +223,8 @@ window.Automation=(()=>{
       if(commit(cmd)){closeSheet();render();notify(a==='merge'?'已合并，未增加支出':'已处理');}
     } catch(e){notify('未保存，请检查存储空间');}
   }
-  const afterClose=()=>{if(dirty || links.length) Promise.resolve().then(refresh);};
+  const afterClose=()=>{Promise.resolve().then(()=>{if(dirty||links.length)refresh();else promptDuplicate();});};
   document.addEventListener('focusout',afterClose);
-  return {load,commit,entry,settings,action,info,notice,refresh,afterClose,reload};
+  return {load,commit,entry,settings,action,info,notice,refresh,afterClose,reload,promptDuplicate,pageHelp};
 })();
 function refreshAuto(){ if(automation) automation.refresh(); }

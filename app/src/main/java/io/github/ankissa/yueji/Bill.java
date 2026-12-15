@@ -16,6 +16,7 @@ final class Bill {
     LocalDate date;
     LocalTime clock;
     long amount;
+    boolean screenshot;
 
     static String label(String source){return LABELS[SOURCES.indexOf(source)];}
     static String clean(String s){
@@ -87,7 +88,7 @@ final class Bill {
         b.amount=edit.getLong("amount"); b.cat=edit.getString("cat").trim(); b.note=clean(edit.getString("note"));
         if(b.date.getYear()<1900||b.date.getYear()>2199||b.cat.isEmpty()||b.cat.length()>12||b.amount<=0||b.amount>9999999999L)
             throw new JSONException("edit");
-        b.order=order;b.clock=clock;b.proof=proof;
+        b.order=order;b.clock=clock;b.proof=proof;b.screenshot=screenshot;
         return b;
     }
 }

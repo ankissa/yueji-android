@@ -13,6 +13,7 @@ final class Reconcile {
     final Map<String,List<JSONObject>> orders=new HashMap<>();
     final Map<String,JSONObject> proofs=new HashMap<>();
     final Set<String> active=new HashSet<>();
+    final Set<String> screenshotIds=new HashSet<>();
     final long now=System.currentTimeMillis();
 
     static String date(long t){return Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString();}
@@ -54,6 +55,7 @@ final class Reconcile {
             JSONObject v=new JSONObject().put("i",i).put("date",b.date.toString()).put("clock",b.clock==null?"":b.clock.toString())
                 .put("source",b.source).put("amount",b.amount).put("cat",b.category(book)).put("note",b.note)
                 .put("merchant",b.merchant).put("bank",b.bank).put("channel",b.channel);
+            if(b.screenshot)v.put("screenshot",true);
             if(off(changes,i))v.put("state","off");
             else apply(b,v,peers.get(b.amount));
             preview.put(v);
@@ -103,7 +105,7 @@ final class Reconcile {
             }
             if(possible.size()==1){
                 JSONObject g=possible.iterator().next();
-                if(strong(b,g)&&!competing(b,g,peers)&&b.kind.equals(g.getString("type"))&&
+                if(!b.screenshot&&!screenshotIds.contains(g.getString("uid"))&&strong(b,g)&&!competing(b,g,peers)&&b.kind.equals(g.getString("type"))&&
                         (b.reason.isEmpty()||g.has("reason")))match=g;
             }
         }else possible.addAll(exact);
@@ -120,6 +122,7 @@ final class Reconcile {
             return;
         }
         String uid=AutoBook.newId();
+        if(b.screenshot)screenshotIds.add(uid);
         JSONObject g=new JSONObject().put("uid",uid).put("batch",true).put("type",b.kind).put("time",b.time())
             .put("amount",b.amount).put("dayOnly",b.clock==null).put("seen",Math.min(now,b.time())).put("edited",true)
             .put("events",new JSONObject()).put("orders",new JSONObject()).put("note",b.note).put("cat",b.category(book));

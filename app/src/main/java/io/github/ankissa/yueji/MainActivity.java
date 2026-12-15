@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     private static final int POST_ALERTS=5;
     private final java.util.Queue<String> receiptLinks=new java.util.concurrent.ConcurrentLinkedQueue<>();
     private BillSession batch,picking;
+    private String pickingSource;
 
     private void receiveLink(Intent intent) {
         String action=intent.getAction();
@@ -147,6 +148,27 @@ public final class MainActivity extends Activity {
     }
 
     public final class Storage {
+        private static final String FEEDBACK="leaf5565854@gmail.com";
+        @JavascriptInterface public void feedback(String text){
+            if(text==null||text.trim().isEmpty()||text.length()>1000)return;
+            runOnUiThread(()->{
+                String subject="月记意见反馈 "+version();
+                Uri mail=Uri.parse("mailto:"+FEEDBACK+"?subject="+Uri.encode(subject)+"&body="+Uri.encode(text));
+                try{
+                    startActivity(new Intent(Intent.ACTION_SENDTO,mail)
+                        .putExtra(Intent.EXTRA_SUBJECT,subject).putExtra(Intent.EXTRA_TEXT,text));
+                }catch(RuntimeException e){message("未能打开邮箱，请复制地址后手动发送");}
+            });
+        }
+        @JavascriptInterface public void copyFeedbackAddress(){
+            runOnUiThread(()->{
+                try{
+                    getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("月记反馈",FEEDBACK));
+                    if(Build.VERSION.SDK_INT<33)message("邮箱地址已复制");
+                }catch(RuntimeException e){message("请长按邮箱地址复制");}
+            });
+        }
         @JavascriptInterface public boolean isSystemDark() { return systemDark(); }
         @JavascriptInterface public String theme() { return preferences.getString("theme", "system"); }
         @JavascriptInterface public void setTheme(String mode) {
@@ -214,7 +236,9 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> open(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT));
         }
-        @JavascriptInterface public void closeApp() { runOnUiThread(() -> finish()); }
+        @JavascriptInterface public void closeApp() {
+            runOnUiThread(()->{if(!moveTaskToBack(true))finish();});
+        }
         @JavascriptInterface public String version() {
             try { return getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
             catch (Exception e) { return ""; }
@@ -395,12 +419,14 @@ public final class MainActivity extends Activity {
             if(!s.scanning){
                 if(op.equals("scan")){
                     String source=cmd.getString("source");
-                    if(!s.selected.contains(source)||store.scanner==null){billError("请启用月记无障碍服务");return;}
+                    if(!s.selected.contains(source)||store.scanner==null){billError("无障碍服务尚未连接，请检查状态或导入截图");return;}
                     s.review=null;store.scanner.start(s,source,cmd.optBoolean("swipe"));
-                }else if(op.equals("files")){
+                }else if(op.equals("files")||op.equals("images")){
+                    pickingSource=op.equals("images")?cmd.getString("source"):null;
+                    if(pickingSource!=null&&!s.selected.contains(pickingSource))throw new IOException();
                     s.review=null;picking=s;
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),STATEMENTS);
+                        .setType(pickingSource==null?"*/*":"image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),STATEMENTS);
                     return;
                 }else if(op.equals("preview")||op.equals("confirm")){
                     s.busy=true;
@@ -435,6 +461,7 @@ public final class MainActivity extends Activity {
     }
     private void readStatements(int result,Intent data){
         BillSession s=picking;picking=null;
+        String source=pickingSource;pickingSource=null;
         if(s==null||s!=batch)return;
         java.util.List<Uri> uris=new java.util.ArrayList<>();
         if(result==RESULT_OK&&data!=null){
@@ -446,7 +473,10 @@ public final class MainActivity extends Activity {
         }
         s.busy=true;
         io.execute(()->{
-            if(!uris.isEmpty())s.files(getApplicationContext(),uris);
+            if(!uris.isEmpty()){
+                if(source!=null)ScreenshotReader.read(getApplicationContext(),s,source,uris);
+                else s.files(getApplicationContext(),uris);
+            }else s.status="已取消选择，已有检测结果保留";
             runOnUiThread(()->{
                 if(batch!=s)return;
                 s.busy=false;

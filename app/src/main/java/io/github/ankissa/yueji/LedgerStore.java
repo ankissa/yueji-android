@@ -66,12 +66,24 @@ final class LedgerStore extends LedgerTransactions {
             catch(RuntimeException ignored) {}
         }
     }
+    // A system grant can outlive the service process. Never treat a lost binder as a revoked grant.
+    private String pageGrant(){
+        if(pagesConnected)return "enabled";
+        try{
+            String list=android.provider.Settings.Secure.getString(app.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if(list==null)return "unknown";
+            ComponentName page=new ComponentName(app,ReceiptPage.class);
+            for(String key:list.split(":"))if(page.equals(ComponentName.unflattenFromString(key)))return "enabled";
+            return "disabled";
+        }catch(RuntimeException e){return "unknown";}
+    }
     String status() {
         try {
             JSONObject s=new JSONObject();
             for(String k:Payment.OPTIONS) s.put(k,prefs.getBoolean(k,false));
             notifications.status(s);
-            return s.put("access",granted()).put("listening",connected).put("pageService",pagesConnected)
+            return s.put("access",granted()).put("listening",connected).put("pageService",pagesConnected).put("pageGrant",pageGrant())
                     .put("last",prefs.getString("last","")).put("at",prefs.getLong("at",0)).toString();
         } catch(JSONException e) { return "{}"; }
     }

@@ -24,9 +24,10 @@ const {chromium}=require('playwright-core');
             if(cmd.op==='scan')Object.assign(state,{status:'正在自动翻页',scanning:true});
             if(cmd.op==='stop')Object.assign(state,{status:'已停止',scanning:false,counts:{wx:2}});
             if(cmd.op==='files')Object.assign(state,{counts:{wx:2,cmb:2},status:'文件 1 · 2 笔'});
+            if(cmd.op==='images')Object.assign(state,{counts:{wx:1},status:'截图 1 · 1 笔'});
             if(cmd.op==='preview')result={ticket:String(rev),rows:['new','maybe','duplicate','review'].map((s,i)=>{
               const override=cmd.changes[i]||{};
-              return {i,source:i>1?'cmb':'wx',cat:'餐饮',date:'2026-12-13',clock:'12:30',note:'食堂 <测试>',amount:1500,...override,state:override.off?'off':s};
+              return {i,screenshot:i===0&&state.status.includes('截图'),source:i>1?'cmb':'wx',cat:'餐饮',date:'2026-12-13',clock:'12:30',note:'食堂 <测试>',amount:1500,...override,state:override.off?'off':s};
             })};
             if(cmd.op==='confirm'){
               if(cmd.ticket==='1'){rev++;result={stale:true};}
@@ -66,6 +67,13 @@ const {chromium}=require('playwright-core');
       assert.equal(await p.evaluate(()=>commands.filter(c=>c.op==='confirm').length),2);
       await tap('open');await tap('start:files');await p.waitForSelector('[data-act="bill:preview"]');
       await p.locator('[data-act=close]').tap();assert.equal(await p.evaluate(()=>commands.at(-1).op),'cancel');
+      await tap('open');assert.match(await sheet(),/尚不完善/);
+      await tap('start:images');await tap('pick:wx');await tap('preview');
+      await tap('confirm');assert.match(await sheet(),/已选 1 笔截图/);
+      assert.equal(await p.evaluate(()=>commands.at(-1).op),'preview');
+      await tap('back');await tap('confirm');await tap('verified');
+      await p.waitForSelector('#overlay',{state:'hidden'});
+      assert.equal(await p.evaluate(()=>commands.find(c=>c.op==='images').source),'wx');
       assert.deepEqual(errors,[]);
       console.log('PASS',width,'sources, range, consent, scan, mixed import, edit, exclusion, stale retry, confirmation and cancel');
       await p.close();

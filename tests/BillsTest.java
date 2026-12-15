@@ -218,5 +218,33 @@ public class BillsTest{
         s.fail=false;assert s.confirmPreview(r.book,r.revision);assert !s.confirmPreview(r.book,r.revision);
         System.out.println("PASS dry run, stale preview, failed write and double confirm");
     }
-    public static void main(String[] args)throws Exception{inputs();pages();match();atomic();}
+    static void screenshots()throws Exception{
+        LocalDate from=LocalDate.parse("2026-12-01"),until=LocalDate.parse("2026-12-15");
+        String text="2026 年 12 月\n支出 ¥236.88 收入 ¥480.00\n校园 食堂    -38.00\n12月15日 12:30\n"+
+            "便利店 −19.98\n12 月 14 日 12:30\n工资收入 +480.00\n12月13日 12:30\n"+
+            "12月12日 12:30 地铁乘车 -2.00\n错误日期 -12.50\n12118 12:30\n"+
+            "2026-12-30 商户 -66.90\n2026-12-13 交易失败 -3.00\n余额 -999.00\n12月10日 12:31\n"+
+            "12月10日 12:30 验证码 123456 -15.00\n12月12日 15:30 超市 －￥1,234.56\n";
+        for(String src:Bill.SOURCES){
+            ScreenshotRows result=new ScreenshotRows(src,text,from,until);
+            assert result.bills.size()==4:run("",result.bills.toArray(new Bill[0])).preview;
+            Bill b=result.bills.get(0);
+            assert b.screenshot&&b.source.equals(src)&&b.date.equals(until)&&b.amount==3800&&b.note.equals("校园食堂"):b.key();
+            assert b.clock.equals(LocalTime.of(12,30)):b.key();
+            assert result.bills.get(3).amount==123456;
+            assert result.skipped>0;
+            Reconcile r=run("",b,b);
+            check(r,1,1);
+            assert r.preview.getJSONObject(1).getBoolean("screenshot");
+            assert r.preview.getJSONObject(1).getString("state").equals("maybe");
+            assert !r.book.snapshot("").toString().contains("验证码");
+        }
+        Bill bank=line("cmb","12:30","");bank.screenshot=true;
+        check(run("",line("wx","12:30",""),bank),1,1);
+        Bill wallet=line("wx","12:30","");wallet.screenshot=true;
+        check(run("",wallet,line("cmb","12:30","")),1,1);
+        assert new ScreenshotRows("wx","商店 -12.34\n商户 -4.00 -5.00\n12月14日 12:30",from,until).bills.isEmpty();
+        System.out.println("PASS screenshot parsing, bounds, omitted fields and ambiguous matches");
+    }
+    public static void main(String[] args)throws Exception{inputs();pages();match();atomic();screenshots();}
 }

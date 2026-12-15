@@ -35,8 +35,8 @@ window.Bills=(()=>{
       <div class="billChoices">${Object.keys(names).map(k=>choice('source:'+k,names[k],sources.includes(k))).join('')}</div>
       <p>检测时间</p><div class="billChoices billRanges">${times.map(k=>choice('range:'+k,k,range===k)).join('')}</div>
       <div class="billDates">${field('billFrom','开始日期',from,'type="date"')}${field('billUntil','结束日期',until,'type="date"')}</div>
-      <div class="hint">按交易日期核对消费和转出。确认前不会修改账本，文件和页面只在本机处理。</div>
-      ${b('start:scan','自动扫描账单','primary')}${b('start:files','导入账单文件','billSecondary')}${b('guide','如何导出账单？')}`);
+      <div class="hint">自动检测漏账功能尚不完善，可能漏识别或误判。请对照原账单核对，也可以选择截图或导入文件。确认前不会修改账本。</div>
+      ${b('start:scan','自动扫描账单','primary')}${b('start:images','识别账单截图','billSecondary')}${b('start:files','导入账单文件','billSecondary')}${b('guide','如何导出账单？')}`);
     for(const id of ['billFrom','billUntil'])$(id).onchange=()=>{
       from=$('billFrom').value;until=$('billUntil').value;range='自定义';
       document.querySelectorAll('.billRanges button').forEach(el=>{
@@ -62,20 +62,21 @@ window.Bills=(()=>{
       ${sources.map(k=>`<div class="pair"><span>${names[k]} · ${stats.counts[k]||0} 笔</span>${running?(k===scanSource?'检测中':''):b('prepare:'+k,k===scanSource?'下一步 · 扫描':'扫描','pill')}</div>`).join('')}
       ${running?b('stop','停止扫描','primary'):`
         ${count()?b('preview','预览并核对 · '+count()+' 笔','primary'):''}
-        ${b('files','继续导入账单文件','billSecondary')}${b('guide','如何导出账单？')}`}
-      <p>可在同一次检测中混用页面与文件。关闭后清除本次未确认的检测结果。</p>${b('restart','取消并重新选择')}`);
+        ${b('images','继续识别账单截图','billSecondary')}${b('files','继续导入账单文件','billSecondary')}${b('guide','如何导出账单？')}`}
+      <p>扫描、截图、文件可一起核对。关闭后清除本次未确认的检测结果。</p>${b('restart','取消并重新选择')}`);
     if(running)poll=setTimeout(()=>{if(active&&!waiting)send('status');},1400);
   }
   function prepare(k){
     scanSource=k;
-    const ready=JSON.parse(native.autoStatus()).pageService;
+    const status=JSON.parse(native.autoStatus()),ready=status.pageService;
     openSheet('扫描'+names[k],`<p>第 ${sources.indexOf(k)+1} / ${sources.length} 个来源 · ${from} 至 ${until}</p>
       <div class="hint">${paths[k]}</div>
       <p>开始后，请自行切换到${names[k]}并打开账单列表，从较新的交易开始。月记通过无障碍服务读取可见账单并尝试向下翻页，不会点击或支付。</p>
       <p>浮条可暂停或停止，单次最多 3 分钟。月记会检查列表是否滚动。翻页无响应时可以手动滑动。</p>
       ${k==='wx'&&ready?'<label class="entry themeOption"><span>允许本次微信扫描自动上滑<small>只在已读到多行账单、系统翻页无响应时尝试。扫描时请勿操作屏幕。</small></span><input type="checkbox" id="billSwipe"></label>':''}
       <p>全程不截图。若浮条提示未读到明细，请停止扫描，返回月记点「如何导出账单？」并导入文件。</p>
-      ${ready?b('scan','同意并开始检测','primary'):b('permission','前往开启无障碍服务','primary')+b('prepare:'+k,'已授权，重新检查')}
+      ${ready?b('scan','同意并开始检测','primary'):`<div class="hint">${automation.pageHelp(status)}</div>`+b('permission',status.pageGrant==='enabled'?'查看无障碍设置':'前往开启无障碍服务','primary')+b('prepare:'+k,'重新检查连接')}
+      ${b('images','改用截图识别','billSecondary')}
       ${b('return','返回检测')}`);
   }
   function recalc(){
@@ -91,10 +92,11 @@ window.Bills=(()=>{
     openSheet('核对补录',`<p>共识别 ${rows.length} 笔 · 已选 ${rows.length-totals.off} 笔</p>
       <small>预计新增支出</small><div class="billTotal">¥${money(sum)}</div>
       <div class="billGrid">${['new','duplicate','maybe','review'].map(k=>`<button data-act="bill:filter:${k}" aria-pressed="${filter===k}"><small>${states[k]}</small><b>${totals[k]} 笔</b></button>`).join('')}</div>
-      <p>明确重复项只补来源，保留已有记录。疑似重复和特殊交易进入待确认，暂不计入支出。点记录可修改后重新核对。</p>
+      <p>明确重复项只补来源。补录后将单独核对疑似重复，未确认前不计入支出。点记录可修改后重新核对。</p>
+      ${rows.some(r=>r.screenshot)?'<div class="hint">请核对标有「截图」的记录，尤其是金额和日期。点记录可修改，点左侧可排除。</div>':''}
       <div class="row">${b('filter:',filter?'查看全部':'全部记录','pill')}${b('filter:off','已取消勾选 '+totals.off,'pill')}${b('return','继续检测','pill')}</div>
       ${list.slice(offset,offset+30).map(r=>`<div class="billItem"><button data-act="bill:toggle:${r.i}" role="checkbox" aria-label="选中第${r.i+1}笔" aria-checked="${r.state!=='off'}">${r.state==='off'?'○':'☑'}</button>
-        ${b('edit:'+r.i,`<span>${esc(r.note||r.merchant||r.cat)}<small>${r.date} ${r.clock} · ${names[r.source]} · ${esc(r.cat)}</small><small>${esc(r.reason||states[r.state])}</small></span><b>¥${money(r.amount)}</b>`,'entry')}</div>`).join('')||'<p>没有此类记录</p>'}
+        ${b('edit:'+r.i,`<span>${esc(r.note||r.merchant||r.cat)}<small>${r.date} ${r.clock} · ${names[r.source]} · ${esc(r.cat)}</small><small>${r.screenshot?'截图 · ':''}${esc(r.reason||states[r.state])}</small></span><b>¥${money(r.amount)}</b>`,'entry')}</div>`).join('')||'<p>没有此类记录</p>'}
       <div class="row">${offset?b('page:'+(offset-30),'上一页'):''}${offset+30<list.length?b('page:'+(offset+30),'下一页'):''}</div>
       ${rows.length>totals.off?'<div class="billFooter">'+b('confirm','一键确认补录','primary')+'</div>':''}`);
   }
@@ -127,6 +129,13 @@ window.Bills=(()=>{
     if(op==='permission')return native.autoSettings(true);
     if(op==='scan')return send('scan',{source:scanSource,swipe:scanSource==='wx'&&!!$('billSwipe')&&$('billSwipe').checked});
     if(op==='stop')return send('stop');
+    if(op==='images')return openSheet('识别账单截图',`<p>选择同一来源的账单列表截图，每次最多 12 张，每张不超过 16 MB。请保留商户、日期、带正负号和两位小数的金额。长图建议分段。</p>
+      <div class="hint">仅在本机识别你选的图片，不上传，不需要无障碍权限。请避开验证码和卡号。普通收入不补录。</div>
+      <p>选择截图来源</p>${sources.map(src=>b('pick:'+src,names[src],'billSecondary')).join('')}${b('return','返回检测')}`);
+    if(op==='pick'){
+      openSheet('识别账单截图','<p>请选择'+names[k]+'账单截图。正在等待选择或在本机识别，多张图片需要一些时间。关闭将取消本次检测。</p>');
+      return send('images',{source:k});
+    }
     if(op==='files'){
       openSheet('导入账单文件','<p>请选择解压后的账单。正在等待文件或在本机解析…</p>');
       return send('files');
@@ -147,7 +156,11 @@ window.Bills=(()=>{
       changes[k]={date,amount,cat,note,off:false};
       return recalc();
     }
-    if(op==='confirm')send('confirm',{ticket});
+    if(op==='confirm'&&rows.some(r=>r.screenshot&&r.state!=='off')){
+      return openSheet('确认截图识别结果',`<p>已选 ${rows.filter(r=>r.screenshot&&r.state!=='off').length} 笔截图记录。请先核对日期、金额和商户，确认后将同时处理其他已选来源。</p>
+        ${b('back','返回核对','billSecondary')}${b('verified','已核对，确认补录','primary')}`);
+    }
+    if(op==='confirm'||op==='verified')send('confirm',{ticket});
   }
   window.billResult=raw=>{
     if(!active)return;
@@ -161,13 +174,20 @@ window.Bills=(()=>{
     if(result.stale){notify('后台账单已更新，请重新核对');return recalc();}
     if(result.saved){
       session=false;closeSheet();automation.reload();query='';searching=false;render();haptic('confirm');
-      return notify('已补录，请核对待确认账单');
+      if(!automation.promptDuplicate())notify('已补录，请核对待确认账单');
+      return;
     }
     if(result.rows){rows=result.rows;ticket=result.ticket;return preview();}
     stats=result;
-    if(op==='begin')return mode==='files'?action('files'):prepare(scanSource);
+    if(op==='begin')return mode==='scan'?prepare(scanSource):action(mode);
     if((op==='stop'||op==='status')&&!stats.scanning)scanSource=sources[sources.indexOf(scanSource)+1];
     dashboard();
   };
-  return {action,close};
+  function refreshAccess(){
+    if(!active||waiting)return;
+    const ready=JSON.parse(native.autoStatus()).pageService;
+    if(document.querySelector('[data-act="bill:permission"]')||
+       (!ready&&document.querySelector('[data-act="bill:scan"]')))prepare(scanSource);
+  }
+  return {action,close,refreshAccess};
 })();

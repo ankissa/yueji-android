@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const icons={
+  mail:'M3 5h18v14H3z M3 6l9 7 9-7',
   settings:'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   system:'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18zM12 3v18M15 7v10M18 10v4',
   light:'M12 7a5 5 0 1 1 0 10 5 5 0 1 1 0-10zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
@@ -222,6 +223,12 @@ function home() {
   <div id="rows">${transactions()}</div>`;
 }
 function transactions(){
+  // Include the whole day, even when search or pagination hides some entries.
+  const totals=new Map();
+  for(const r of st.rows){
+    if(!totals.has(r.date))totals.set(r.date,{in:0,out:0});
+    totals.get(r.date)[r.kind]+=r.amount;
+  }
   const rows=st.rows.filter(r=>[r.cat,r.note,(r.amount/100).toFixed(2)].some(x=>x.toLowerCase().includes(query.toLowerCase())));
   if(!rows.length) return query?'<div class="blank">没有符合条件的记录</div>':`<div class="blank"><div class="stamp">${icon('logo')}</div><h3>这个月还没有记录</h3><p>从一笔收入或支出开始</p>${btn('add','记一笔','primary compact')}</div>`;
   let html='',last='';
@@ -229,7 +236,9 @@ function transactions(){
     if(r.date!==last){
       if(last) html+='</section>';
       last=r.date;
-      html+=`<div class="day">${r.date===day?'今天 · ':''}${+last.slice(5,7)} 月 ${+last.slice(8)} 日　星期${'日一二三四五六'[new Date(last+'T12:00:00').getDay()]}</div><section class="card group">`;
+      const sum=totals.get(last);
+      html+=`<div class="day"><span>${r.date===day?'今天 · ':''}${+last.slice(5,7)}月${+last.slice(8)}日 星期${'日一二三四五六'[new Date(last+'T12:00:00').getDay()]}</span>
+        <span class="daySum" aria-label="全天收支"><span class="green">收 ${money(sum.in)}</span><span>支 ${money(sum.out)}</span></span></div><section class="card group">`;
     }
     const income=r.kind==='in', idx=cats.out.indexOf(r.cat);
     const type=income?'wallet':(catIcons.out[idx]||'tag');
@@ -269,10 +278,12 @@ function plan(){
   ${price?pair('试算后预算余额',budget?money(f.remain):'未设预算')+btn('cancelPrice','清除试算','link'):''}
   ${btn('calc','试算并更新预测','primary')}</section>`:'<section class="card"><h2>月底支出预测</h2><p>进入这个月后就可以查看预测和模拟购买。</p></section>'}`;
 }
+const feedbackAddress='leaf5565854@gmail.com';
 function profile(){
   return `<section class="card"><div class="stamp">${icon('logo')}</div><h2 class="center">月记${currentVersion?' · '+esc(currentVersion):''}</h2><p class="center">离线个人账本 · 共 ${data.rows.length} 笔</p>
   <div id="updates" aria-live="polite"></div></section>
-  <section class="card preferences">${btn('settings',icon('settings')+'<span>设置</span><small>'+themes[theme]+'</small>'+icon('next'),'entry')}</section>
+  <section class="card preferences">${btn('settings',icon('settings')+'<span>设置</span><small>'+themes[theme]+'</small>'+icon('next'),'entry')}
+    ${btn('feedback',icon('mail')+'<span>意见反馈</span>'+icon('next'),'entry')}</section>
   <section class="card"><h2>数据管理</h2>${[['backup','send','备份全部账目和预算 · JSON'],['restore','get','从 JSON 备份恢复'],['csv','list','导出全部明细 · CSV']].map(([a,i,l])=>btn(a,icon(i)+`<span>${l}</span>`+icon('next'),'entry')).join('')}
   <p>数据仅保存在本机。卸载或清除应用数据前，请备份到应用外。导出的文件为明文，请妥善保管。</p></section>
   <section class="card"><h2>记账小提示</h2><p>点顶部月份选年月，左右箭头逐月切换。每个月的预算单独设置，结余不自动结转。点一笔明细就能编辑或删除。</p></section>`;
@@ -384,6 +395,23 @@ function action(a,b){
     } catch(e) { notify('未能保存按键震动设置'); }
     return;
   }
+  if(a==='feedback')return openSheet('意见反馈',`<label>反馈内容<textarea id="feedbackText" maxlength="1000" rows="5" placeholder="遇到了什么问题？也欢迎写下你的建议。"></textarea></label>
+    <p>将在邮箱中打开草稿，由你确认发送。不会附带账本或截图，请勿填写卡号、密码等敏感信息。</p>
+    ${btn('compose','打开邮箱','primary')}
+    <p>若未打开邮箱，可手动发送至</p><strong class="mailAddress">${feedbackAddress}</strong>
+    ${btn('copyAddress','复制邮箱地址','link')}`);
+  if(a==='copyAddress'){
+    if(native.copyFeedbackAddress)return native.copyFeedbackAddress();
+    return Promise.resolve().then(()=>navigator.clipboard.writeText(feedbackAddress))
+      .then(()=>notify('邮箱地址已复制'),()=>notify('请长按邮箱地址复制'));
+  }
+  if(a==='compose'){
+    const body=$('feedbackText').value.trim();
+    if(!body)return notify('请先填写反馈内容');
+    if(native.feedback)return native.feedback(body);
+    location.href='mailto:'+feedbackAddress+'?subject='+encodeURIComponent('月记意见反馈 '+currentVersion)+'&body='+encodeURIComponent(body);
+    return;
+  }
   if(a==='checkUpdate') return checkUpdate(true);
   if(a==='later'){dismissed=true;return updateControls();}
   if(a==='viewUpdate') return viewUpdate();
@@ -401,7 +429,9 @@ function action(a,b){
     const next=Number(a.slice(3));
     if(page!==next) haptic('select');
     page=next; searching=false;query='';price=0;shown=80;
-    render();window.scrollTo(0,0);return;
+    render();window.scrollTo(0,0);
+    if(page===0&&automation)automation.promptDuplicate();
+    return;
   }
   if(a==='add'){
     if(b.classList.contains('fab')) haptic('select');

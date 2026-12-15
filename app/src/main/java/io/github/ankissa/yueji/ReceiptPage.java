@@ -9,31 +9,33 @@ import java.util.UUID;
 /** Passive wallet result listener and owner of the separate opt-in manual scan. */
 public final class ReceiptPage extends AccessibilityService {
     private int window=-1;
+    private BillScan owned;
     private long until;
     private boolean collected;
     private String token="", packageName="";
     @Override protected void onServiceConnected() {
         LedgerStore s=LedgerStore.get(this);
         if(s.scanner!=null)s.scanner.stop("服务重连，已停止");
-        s.scanner=new BillScan(this);
+        window=-1;
+        s.scanner=owned=new BillScan(this);
         s.pagesConnected=true;
         s.refresh();
     }
     @Override public boolean onUnbind(Intent intent) {
         LedgerStore s=LedgerStore.get(this);
         disconnect(s);
-        s.refresh();
         return super.onUnbind(intent);
     }
     private void disconnect(LedgerStore s){
-        if(s.scanner!=null)s.scanner.stop("授权中断，已停止检测");
-        s.scanner=null;s.pagesConnected=false;
+        if(owned==null||s.scanner!=owned)return;
+        owned.stop("服务连接中断，已停止检测");
+        owned=null;s.scanner=null;s.pagesConnected=false;
+        s.refresh();
     }
     @Override public void onDestroy(){disconnect(LedgerStore.get(this));super.onDestroy();}
     @Override public void onInterrupt() {
         window=-1;
-        BillScan scan=LedgerStore.get(this).scanner;
-        if(scan!=null)scan.stop("服务已中断");
+        if(owned!=null)owned.stop("服务已中断");
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         String pkg=String.valueOf(event.getPackageName());
