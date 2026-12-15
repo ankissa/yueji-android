@@ -127,7 +127,7 @@ final class AutoBook {
         }
     }
     // A source may only occupy one slot. Matching a bank event never consumes a second wallet receipt.
-    String accept(Payment p,long now) throws JSONException {
+    ReceiptResult accept(Payment p,long now) throws JSONException {
         prune(now);
         JSONArray candidates=new JSONArray();
         JSONObject match=null;
@@ -135,7 +135,7 @@ final class AutoBook {
         for(int i=groups.length()-1;i>=0;i--) {
             JSONObject g=groups.getJSONObject(i);
             JSONObject events=g.getJSONObject("events");
-            if(same(p.fingerprint,events.optString(p.source))) return "重复提醒";
+            if(same(p.fingerprint,events.optString(p.source))) return new ReceiptResult(ReceiptResult.Event.DUPLICATE,g,null);
             if(!g.getString("type").equals(p.type)) continue;
             String order=g.getJSONObject("orders").optString(ns);
             if(conflict(p.order,order)) continue;
@@ -146,7 +146,7 @@ final class AutoBook {
                 continue;
             }
             if(exact) {
-                if(events.has(p.source)) return "重复提醒";
+                if(events.has(p.source)) return new ReceiptResult(ReceiptResult.Event.DUPLICATE,g,null);
                 match=g; candidates=new JSONArray().put(g.getString("uid")); break;
             }
             if(p.amount==0 || g.getLong("amount")!=p.amount || dt>DAY) continue;
@@ -177,10 +177,12 @@ final class AutoBook {
         }
         if(candidates.length()==1 && match!=null) {
             attach(match,p);
-            if(match.optBoolean("ignored")) return "已忽略关联提醒";
-            if(match.has("reason") && p.reason.isEmpty() && !match.optBoolean("batch")) post(match);
+            if(match.optBoolean("ignored")) return new ReceiptResult(ReceiptResult.Event.IGNORED,match,null);
+            boolean promote=match.has("reason") && p.reason.isEmpty() && !match.optBoolean("batch");
+            if(promote) post(match);
             else enrich(match);
-            return "合并提醒";
+            return new ReceiptResult(promote?ReceiptResult.Event.PROMOTED:ReceiptResult.Event.ENRICHED,
+                    match,byId.get(match.getString("uid")));
         }
         String reason=p.reason;
         JSONObject g=new JSONObject().put("uid",newId()).put("time",p.time).put("seen",now)
@@ -191,9 +193,9 @@ final class AutoBook {
         }
         attach(g,p);
         groups.put(g);
-        if(reason.isEmpty()) { post(g); return "自动入账"; }
-        g.put("reason",reason);
-        return "待确认";
+        if(reason.isEmpty()) post(g);
+        else g.put("reason",reason);
+        return new ReceiptResult(ReceiptResult.Event.NEW,g,byId.get(g.getString("uid")));
     }
 
     private static void ignore(JSONObject g) throws JSONException {

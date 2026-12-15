@@ -20,6 +20,7 @@ final class LedgerStore extends LedgerTransactions {
     private final Context app;
     private final AtomicFile file;
     private final SharedPreferences prefs;
+    final ReceiptNotifications notifications;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     volatile Runnable observer;
     volatile boolean connected, pagesConnected;
@@ -28,6 +29,7 @@ final class LedgerStore extends LedgerTransactions {
         app=c;
         file=new AtomicFile(new File(c.getFilesDir(),"ledger.json"));
         prefs=c.getSharedPreferences("automation",Context.MODE_PRIVATE);
+        notifications=new ReceiptNotifications(app,prefs);
     }
     void refresh() {
         Runnable cb=observer;
@@ -40,7 +42,7 @@ final class LedgerStore extends LedgerTransactions {
         return prefs.getBoolean(AutoBook.namespace(source),false);
     }
     synchronized boolean option(String k,boolean value) {
-        if(!Arrays.asList(Payment.OPTIONS).contains(k)) return false;
+        if(!Arrays.asList(Payment.OPTIONS).contains(k)) return notifications.option(k,value);
         if(!prefs.edit().putBoolean(k,value).commit()) return false;
         if(value && !connected) rebind();
         return true;
@@ -68,6 +70,7 @@ final class LedgerStore extends LedgerTransactions {
         try {
             JSONObject s=new JSONObject();
             for(String k:Payment.OPTIONS) s.put(k,prefs.getBoolean(k,false));
+            notifications.status(s);
             return s.put("access",granted()).put("listening",connected).put("pageService",pagesConnected)
                     .put("last",prefs.getString("last","")).put("at",prefs.getLong("at",0)).toString();
         } catch(JSONException e) { return "{}"; }
@@ -88,6 +91,8 @@ final class LedgerStore extends LedgerTransactions {
         } catch(IOException e) { file.failWrite(out); throw e; }
         if(!Arrays.equals(file.readFully(),bytes)) throw new IOException("verify");
     }
+    @Override void afterReceipt(ReceiptResult result) { notifications.post(result); }
+    @Override void afterChange(String op,String uid) { notifications.changed(op,uid); }
     void receive(String source,String text,long time,String event) {
         if(!allowed(source)) return;
         worker.execute(()-> {

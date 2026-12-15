@@ -33,18 +33,25 @@ abstract class LedgerTransactions {
         try {
             AutoBook b=read();
             if(!revision.equals(b.local.optString("revision","initial"))) return "stale";
-            b.change(new JSONObject(raw),System.currentTimeMillis());
+            JSONObject cmd=new JSONObject(raw);
+            b.change(cmd,System.currentTimeMillis());
             write(b);
+            try { afterChange(cmd.optString("op"),cmd.optString("id")); }
+            catch(RuntimeException ignored) { /* Notification errors cannot undo a committed change. */ }
             return "ok";
         } catch(Exception e) { return "error"; }
     }
+    void afterChange(String op,String id) {}
+    void afterReceipt(ReceiptResult result) {}
     synchronized String record(Payment p) throws Exception {
         if(!allowed(p.source)) return "";
         AutoBook b=read();
-        String result=b.accept(p,System.currentTimeMillis());
-        if("重复提醒".equals(result)) return "";
+        ReceiptResult result=b.accept(p,System.currentTimeMillis());
+        if(result.event==ReceiptResult.Event.DUPLICATE) return "";
         write(b);
-        return result;
+        try { afterReceipt(result); }
+        catch(RuntimeException ignored) { /* The saved ledger remains authoritative. */ }
+        return result.status();
     }
     static String demo() {
         try {

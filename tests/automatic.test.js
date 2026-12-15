@@ -19,10 +19,13 @@ const Book=require('../app/src/main/assets/model');
         rows:[{date,kind:'out',cat:'购物',amount:2800,note:'校园超市',uid:'a',auto:meta}],
         pending:[{...meta,uid:'p',kind:'out',cat:'购物',amount:2800,reason:'疑似重复，请核对',candidates:['a']},
           {...meta,uid:'q',kind:'out',cat:'购物',amount:500,reason:'公众号提醒'}]};
-      window.options={};
+      window.options={alertRecorded:true,alertReview:true,recordedChannel:true,reviewChannel:true};
+      window.links=location.hash==='#receipt'?['p']:[];
       window.actions=[];
       window.Ledger={
         read:()=>JSON.stringify(state),autoStatus:()=>JSON.stringify(options),
+        nextReceipt:()=>links.shift()||null,alertAccess:v=>actions.push('alert:'+v),
+        backgroundSettings:()=>actions.push('appInfo'),
         autoOption:(k,v)=>{options[k]=v;return true;},autoSettings:x=>actions.push(x),
         autoDemo:()=>'4 条提醒合并为 1 笔',change:(raw,rev)=>{
           if(state.revision!==rev)return 'stale';
@@ -66,12 +69,59 @@ const Book=require('../app/src/main/assets/model');
     await p.evaluate(()=>{options.access=options.listening=options.pageService=true;refreshAuto();window.scrollTo(0,0);});
     assert.match(await text(),/正在监听/);
     await shot('settings');
+    await tap('auto:background');assert.match(await p.textContent('#sheet'),/首次解锁/);
+    await tap('auto:appInfo');assert.equal(await p.evaluate(()=>actions.at(-1)),'appInfo');
+    await tap('auto:toggle:alerts');await tap('auto:enable:alerts');
+    assert.equal(await p.evaluate(()=>actions.at(-1)),'alert:true');
+    assert.match(await text(),/未允许月记发送通知/);
+    assert.equal(await p.evaluate(()=>options.enabled),true);
+    await p.evaluate(()=>{options.canPost=true;options.reviewChannel=false;refreshAuto();});
+    assert.match(await text(),/部分已关闭/);
+    await tap('auto:alertAccess');assert.equal(await p.evaluate(()=>actions.at(-1)),'alert:false');
+    await tap('auto:toggle:alertReview');assert.equal(await p.evaluate(()=>options.alertReview),false);
+    assert.equal(await p.evaluate(()=>options.alertRecorded),true);
+    await tap('auto:toggle:alertRecorded');await tap('auto:toggle:alerts');
+    assert.equal(await p.locator('[data-act="auto:alertAccess"]').count(),0);
     await tap('auto:demo');assert.match(await p.textContent('#sheet'),/4 条/);await tap('close');
     await tap('auto:memory');await tap('auto:askClear');await tap('auto:clear');
     assert.deepEqual(await p.evaluate(()=>state.memory),{});
     await tap('auto:history');await tap('edit0');await tap('close');
     await tap('back');assert.match(await text(),/外观/);
+    await p.goto('about:blank');
+    await p.goto(pathToFileURL(resolve(__dirname,'../app/src/main/assets/index.html')).href+'#receipt');
+    assert.match(await p.textContent('#sheet'),/已有记录/);
+    await tap('close');await tap('nav3');
+    await p.evaluate(()=>{state.rows[0].date='2024-10-09';links.push('a');refreshAuto();});
+    assert.equal(await p.inputValue('#date'),'2024-10-09');
+    assert.equal(await p.evaluate(()=>page===0 && month==='2024-10'),true);
+    await p.fill('#note','保留编辑内容');
+    await p.evaluate(()=>{links.push('q');refreshAuto();});
+    assert.equal(await p.inputValue('#note'),'保留编辑内容');
+    await tap('save');assert.match(await p.textContent('#sheet'),/公众号提醒/);
+    await tap('close');
+    await p.evaluate(()=>{
+      const pending=state.pending.pop();
+      state.rows.push({uid:pending.uid,date:'2024-11-01',amount:500,cat:'餐饮',note:'后续入账',kind:'out'});
+      links.push('q');refreshAuto();
+    });
+    assert.equal(await p.inputValue('#note'),'后续入账');
+    await tap('close');
+    await p.evaluate(()=>{links.push('gone');refreshAuto();});
+    assert.equal(await p.isVisible('#overlay'),false);
+    assert.match(await p.textContent('#toast'),/已处理或已不存在/);
+    await p.evaluate(()=>{links.push('p','a');refreshAuto();});
+    assert.match(await p.textContent('#sheet'),/已有记录/);
+    await tap('close');assert.equal(await p.inputValue('#note'),'保留编辑内容');
+    await tap('close');
+    await p.evaluate(()=>{links.push('p');refreshAuto();});
+    await tap('auto:review:0');await p.fill('#note','核对中的内容');
+    await p.evaluate(()=>{state.revision='99';links.push('a');refreshAuto();});
+    await tap('save');assert.equal(await p.inputValue('#note'),'核对中的内容');
+    await tap('save');assert.equal(await p.inputValue('#note'),'保留编辑内容');
+    assert.equal(await p.evaluate(()=>state.rows.find(r=>r.uid==='p').note),'核对中的内容');
+    await tap('close');
     assert.deepEqual(errors,[]);
+    console.log('PASS alert preferences, permission denial, cold/warm receipt links, draft protection, promotion, stale and queued links');
     console.log('PASS consent, four sources, settings, pending merge and separate save, stale editor retry, backup, memory, history');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

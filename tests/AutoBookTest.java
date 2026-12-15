@@ -27,15 +27,18 @@ public class AutoBookTest {
             return;
         }
         AutoBook b=new AutoBook("");
+        int shows=0;
         for(Payment p:list) {
-            b.accept(p,T);
+            ReceiptResult r=b.accept(p,T);
+            if(r.delivery(true,true,shows>0)==ReceiptResult.Delivery.SHOW) shows++;
             b=new AutoBook(b.book.toString());
         }
+        assert shows==1:shows;
         total(b,1,list.get(0).amount);
         pending(b,0);
         JSONObject meta=b.rows.getJSONObject(0).getJSONObject("auto");
         assert meta.getJSONArray("sources").length()==4 && !meta.getString("bank").isEmpty():b.book;
-        for(Payment p:list) b.accept(p,T+2000);
+        for(Payment p:list) assert b.accept(p,T+2000).delivery(true,true,true)==ReceiptResult.Delivery.NONE;
         total(b,1,list.get(0).amount);
         pending(b,0);
     }
@@ -124,6 +127,66 @@ public class AutoBookTest {
         b.accept(parse("cmb","尾号8765 微信支付 消费28元 商户：超市",301),T+301000);
         total(b,2,5600);
         transactions();
+        notifications();
+    }
+
+    static void notifications() throws Exception {
+        class Store extends LedgerTransactions {
+            String raw="";
+            boolean fail,enabled=true;
+            final List<ReceiptResult> events=new ArrayList<>();
+            boolean allowed(String source) {return enabled;}
+            String readFile(){return raw;}
+            void writeFile(byte[] bytes)throws java.io.IOException{
+                if(fail) throw new java.io.IOException("full");
+                raw=new String(bytes,"UTF-8");
+            }
+            void afterReceipt(ReceiptResult r){
+                assert raw.contains(r.uid);
+                events.add(r);
+                if(events.size()==2) throw new SecurityException("permission revoked");
+            }
+        }
+        Store s=new Store();
+        Payment first=parse("cmbWx","招商银行 尾号1234 微信支付 消费25元",1);
+        s.enabled=false;
+        assert s.record(first).isEmpty();
+        s.enabled=true;s.fail=true;
+        try {s.record(first);throw new AssertionError();} catch(java.io.IOException expected) {}
+        assert s.events.isEmpty();
+        s.fail=false;
+        assert s.record(first).equals("待确认");
+        ReceiptResult pending=s.events.get(0);
+        assert pending.pending && pending.title().equals("待确认");
+        assert !pending.summary().contains("1234") && pending.summary().contains("¥25.00");
+        assert pending.delivery(true,false,false)==ReceiptResult.Delivery.NONE;
+        assert pending.delivery(false,true,false)==ReceiptResult.Delivery.SHOW;
+        assert s.record(first).isEmpty() && s.events.size()==1;
+        assert s.record(parse("wx","微信支付凭证\n商户：瑞幸咖啡\n实付25.00元",2)).equals("自动入账");
+        ReceiptResult posted=s.events.get(1);
+        assert posted.uid.equals(pending.uid) && !posted.pending && posted.title().equals("已记录");
+        assert posted.event==ReceiptResult.Event.PROMOTED;
+        assert posted.summary().equals("瑞幸咖啡　−¥25.00") && posted.detail().equals("餐饮 · 微信支付");
+        assert posted.delivery(true,true,true)==ReceiptResult.Delivery.UPDATE;
+        assert posted.delivery(false,true,true)==ReceiptResult.Delivery.CANCEL;
+        assert posted.delivery(true,true,false)==ReceiptResult.Delivery.NONE;
+        assert posted.delivery(true,false,false)==ReceiptResult.Delivery.SHOW;
+        total(new AutoBook(s.raw),1,2500);
+        s.record(parse("cmb","招商银行 尾号1234 微信支付 消费25元",4));
+        ReceiptResult enriched=s.events.get(2);
+        assert enriched.uid.equals(posted.uid) && enriched.event==ReceiptResult.Event.ENRICHED;
+        assert enriched.delivery(true,true,false)==ReceiptResult.Delivery.NONE;
+        assert enriched.delivery(true,true,true)==ReceiptResult.Delivery.UPDATE;
+        for(int i=1;i<=2;i++) s.record(parse("ali","支付成功10元 商户：超市 订单号：12345"+i,i));
+        assert !s.events.get(3).uid.equals(s.events.get(4).uid);
+        for(ReceiptResult r:s.events.subList(3,5)){
+            assert r.delivery(true,false,false)==ReceiptResult.Delivery.SHOW;
+            assert r.delivery(false,true,false)==ReceiptResult.Delivery.NONE;
+        }
+        String rev=new JSONObject(s.snapshot()).getString("revision");
+        assert s.change(new JSONObject().put("op","delete").put("id",posted.uid).toString(),rev).equals("ok");
+        assert s.events.size()==5;
+        System.out.println("PASS notification identity, permission failure, persistence, promotion, dismissal, switches and distinct orders");
     }
 
     static void transactions()throws Exception {

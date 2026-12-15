@@ -43,10 +43,51 @@ public final class MainActivity extends Activity {
     private volatile int generation;
     private boolean resumed;
     private static final int STATEMENTS=4;
+    private static final int POST_ALERTS=5;
+    private final java.util.Queue<String> receiptLinks=new java.util.concurrent.ConcurrentLinkedQueue<>();
     private BillSession batch,picking;
 
+    private void receiveLink(Intent intent) {
+        String action=intent.getAction();
+        if(action==null || !action.startsWith(ReceiptNotifications.ACTION)
+                || (intent.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0) return;
+        String id=action.substring(ReceiptNotifications.ACTION.length());
+        if(id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+            receiptLinks.offer(id);
+        intent.setAction(Intent.ACTION_MAIN);
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receiveLink(intent);
+        setIntent(intent);
+        changed.run();
+    }
+    private void alertSettings(boolean request) {
+        try {
+            store.notifications.channels();
+            if(request && Build.VERSION.SDK_INT>=33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
+                    (!preferences.getBoolean("postAsked",false) ||
+                     shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS))) {
+                preferences.edit().putBoolean("postAsked",true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},POST_ALERTS);
+            } else if(!request || !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+            }
+        } catch(RuntimeException e) { message("请在系统设置中允许月记发送通知"); }
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==POST_ALERTS) {
+            if(results.length==0 || results[0]!=PackageManager.PERMISSION_GRANTED)
+                message("未允许发送通知，自动记账仍可使用");
+            changed.run();
+        }
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        receiveLink(getIntent());
         store=LedgerStore.get(this);
         preferences = getSharedPreferences("preferences", MODE_PRIVATE);
         frame = new FrameLayout(this);
@@ -137,6 +178,16 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String read() { return store.snapshot(); }
         @JavascriptInterface public String change(String cmd,String revision) { return store.change(cmd,revision); }
         @JavascriptInterface public String autoStatus() { return store.status(); }
+        @JavascriptInterface public String nextReceipt() { return receiptLinks.poll(); }
+        @JavascriptInterface public void alertAccess(boolean request) {
+            runOnUiThread(()->alertSettings(request));
+        }
+        @JavascriptInterface public void backgroundSettings() {
+            runOnUiThread(()->{
+                try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))); }
+                catch(RuntimeException e) { message("请在系统设置中搜索月记"); }
+            });
+        }
         @JavascriptInterface public boolean autoOption(String key,boolean value) { return store.option(key,value); }
         @JavascriptInterface public String autoDemo() { return LedgerTransactions.demo(); }
         @JavascriptInterface public String billSources(){return preferences.getString("billSources","wx,ali,cmb,boc");}
