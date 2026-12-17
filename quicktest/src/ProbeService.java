@@ -2,6 +2,7 @@ package io.github.ankissa.yueji;
 
 import android.accessibilityservice.AccessibilityButtonController;
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.graphics.Rect;
@@ -31,6 +32,46 @@ public final class ProbeService extends AccessibilityService {
     private String via;
     private int generation,window;
     private ResultPanel panel;
+    // Main thread only. No platform exception messages, node content, names or amounts.
+    private static final java.util.ArrayDeque<String> reports=new java.util.ArrayDeque<>();
+    static String report(){return String.join("\n",reports);}
+    static void forget(){reports.clear();}
+    private int attempts,visited,visible,skipped,descriptions,labels,missing;
+    private boolean retried,extraViews;
+    private String app,amountInfo,stop;
+
+    private String summary(ProbeResult result){
+        String code=result.cents>0?"OK":!stop.isEmpty()?stop:
+            ProbeResult.EMPTY.equals(result.status)?(visited==1?"E1":visible==0?"E2":"E3"):
+            ProbeResult.LOST.equals(result.status)?"W0":ProbeResult.AMOUNT.equals(result.status)?"A0":
+            ProbeResult.UNSAFE.equals(result.status)?"P0":"F0";
+        return app+" "+code+" ×"+attempts+(extraViews?" 扩":"")+" 节点"+visited+" 可见"+visible+
+            " 文"+labels+" 描"+descriptions+" 输入"+skipped+" 缺"+missing+amountInfo;
+    }
+
+    // Include additional layout nodes only on a bounded retry of an opted-in foreground read.
+    private void extra(boolean enable){
+        if(extraViews==enable)return;
+        try{
+            AccessibilityServiceInfo info=getServiceInfo();
+            if(info==null)return;
+            int flag=AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            if(enable && (info.flags & flag)!=0)return;
+            info.flags=enable?info.flags|flag:info.flags&~flag;
+            setServiceInfo(info);
+            extraViews=enable;
+        }catch(RuntimeException ignored){} // Some ROMs keep the original configuration.
+    }
+    private void fresh(){
+        if(Build.VERSION.SDK_INT>=33)try{clearCache();}catch(RuntimeException ignored){}
+    }
+    private boolean retry(PaymentView page){
+        if(!page.extended || retried || elapsed()>1700)return false;
+        retried=true;
+        extra(true);
+        main.postDelayed(this::attempt,280);
+        return true;
+    }
 
     static boolean granted(Context c) {
         if(live!=null) return true;
@@ -73,6 +114,7 @@ public final class ProbeService extends AccessibilityService {
     private void clear() {
         generation++;
         main.removeCallbacksAndMessages(null);
+        extra(false);
         if(panel!=null){panel.close();panel=null;}
     }
     static boolean locked(Context c){
@@ -96,6 +138,9 @@ public final class ProbeService extends AccessibilityService {
         this.via=via;
         started=SystemClock.elapsedRealtime();
         window=-1;
+        attempts=visited=visible=skipped=descriptions=labels=missing=0;
+        retried=false;
+        app="窗口";amountInfo=stop="";
         if("控制中心".equals(via) && Build.VERSION.SDK_INT>=31) {
             try {performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);}
             catch(RuntimeException ignored) {}
@@ -109,6 +154,7 @@ public final class ProbeService extends AccessibilityService {
         AccessibilityNodeInfo root=null;
         String channel="";
         try {
+            fresh();
             root=getRootInActiveWindow();
             if(root!=null) {
                 channel=ProbeResult.channel(String.valueOf(root.getPackageName()),Sample.visible);
@@ -116,15 +162,24 @@ public final class ProbeService extends AccessibilityService {
                     show(ProbeResult.lost());return;
                 }
                 if(!channel.isEmpty()){
+                    if(window!=-1 && !app.equals(channel)){show(ProbeResult.lost());return;}
+                    app=channel;
                     window=root.getWindowId();
+                    attempts++;
+                    visited=visible=skipped=descriptions=labels=missing=0;
+                    stop=amountInfo="";
+                    if(attempts>1 && Build.VERSION.SDK_INT<33 && !root.refresh()){
+                        show(ProbeResult.lost());return;
+                    }
                     boolean expanded=getSharedPreferences("test",MODE_PRIVATE).getBoolean("extended",false);
                     PaymentView page=new PaymentView(channel,expanded);
                     Rect frame=new Rect();
                     root.getBoundsInScreen(frame);
-                    if(!collect(root,page,new int[]{260},0,frame,null)){
+                    if(!collect(root,page,0,frame,null)){
                         show(ProbeResult.unsafe(channel));return;
                     }
                     if(elapsed()>3000){show(ProbeResult.lost());return;}
+                    if(!page.seen() && retry(page))return;
                     if(page.seen() || elapsed()>=2000) {
                         parse(channel,page);return;
                     }
@@ -132,21 +187,25 @@ public final class ProbeService extends AccessibilityService {
             }
         } catch(RuntimeException ignored) {
             if(elapsed()>=2000) {
-                show(ProbeResult.failure(ProbeResult.EMPTY,channel,"系统拒绝读取或窗口已失效，请重新触发。"));return;
+                stop="E4";
+                show(ProbeResult.failure("窗口读取异常",channel,"读取时窗口失效或系统返回异常。请保持页面静止再试。"));return;
             }
         } finally {if(root!=null)root.recycle();}
         if(elapsed()>=2000)show(ProbeResult.lost());
-        else main.postDelayed(this::attempt,150);
+        else main.postDelayed(this::attempt,window<0?150:350);
     }
-    private boolean collect(AccessibilityNodeInfo node,PaymentView page,int[] left,int depth,
+    private boolean collect(AccessibilityNodeInfo node,PaymentView page,int depth,
                             Rect frame,PaymentView.Box bubble) {
-        if(depth>30 || --left[0]<0 || node.isPassword() || elapsed()>3000)return false;
-        if(node.getWindowId()!=window)return false;
+        if(depth>45 || ++visited>480 || elapsed()>3000){stop="L1";return false;}
+        if(node.isPassword()){stop="P1";return false;}
+        if(node.getWindowId()!=window){stop="W1";return false;}
         if(node.isEditable()){
+            skipped++;
             page.input();
             return page.extended;
         }
         if(node.isVisibleToUser()){
+            visible++;
             PaymentView.Box pos=null;
             if(page.extended && frame.width()>0 && frame.height()>0){
                 Rect r=new Rect();
@@ -156,14 +215,20 @@ public final class ProbeService extends AccessibilityService {
                 if(pos.bubble() && bubble==null)bubble=pos;
             }
             CharSequence label=node.getText();
-            boolean description=label==null || label.length()==0;
-            if(description)label=node.getContentDescription();
-            if(label!=null && label.length()>0)page.accept(label.toString(),pos,bubble,description);
+            boolean description=label==null || label.toString().trim().isEmpty();
+            CharSequence alt=node.getContentDescription();
+            if(description)label=alt;
+            if(label!=null && !label.toString().trim().isEmpty()){
+                if(description)descriptions++;else labels++;
+                page.accept(label.toString(),pos,bubble,description);
+                if(!description && alt!=null && !label.toString().contentEquals(alt))
+                    page.altAmount(alt.toString(),pos);
+            }
         }
         for(int i=0;!page.finished() && i<node.getChildCount();i++){
             AccessibilityNodeInfo child=node.getChild(i);
-            if(child==null)continue;
-            try{if(!collect(child,page,left,depth+1,frame,bubble))return false;}
+            if(child==null){missing++;continue;}
+            try{if(!collect(child,page,depth+1,frame,bubble))return false;}
             finally{child.recycle();}
         }
         return true;
@@ -186,6 +251,8 @@ public final class ProbeService extends AccessibilityService {
                     }
                 } catch(RuntimeException e){show(ProbeResult.lost());return;}
                 finally{if(root!=null)root.recycle();}
+                amountInfo=page.amountSummary();
+                if(ProbeResult.AMOUNT.equals(value.status) && retry(page))return;
                 show(value);
             });
         });
@@ -204,6 +271,19 @@ public final class ProbeService extends AccessibilityService {
     }
     private void show(ProbeResult result) {
         if(locked(this) || live!=this){clear();return;}
+        String diagnostic=summary(result);
+        if(reports.size()>=5)reports.removeFirst();
+        reports.addLast(diagnostic);
+        extra(false);
+        if(result.cents==0){
+            String detail=result.detail;
+            if(ProbeResult.EMPTY.equals(result.status)){
+                detail=visited==1?"窗口只返回了根节点，未读到子控件。":
+                    visible==0?"窗口中的控件均未标记为可见。":"已找到可见控件，但没有可用的文字或描述。";
+            }
+            if("L1".equals(stop))detail="页面结构过大或读取超时，已停止。";
+            result=ProbeResult.failure(result.status,result.channel,detail+"\n"+diagnostic+"\n可在绿色测试图标内复制诊断。");
+        }
         try{
             panel=new ResultPanel(this,result,via,elapsed(),this::clear);
             if(result.cents>0)main.postDelayed(this::guardPanel,450);

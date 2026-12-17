@@ -97,7 +97,41 @@ public final class ProbeTest {
         check(page(wx,true,wxBill.replace("当前状态|对方已收钱","当前状态：对方已收款")).merchant.equals("测试乙"),"payee retained");
         check(page(wx,true,"模拟|支付密码|¥22.00").cents==0,"password guard");
     }
+    static void headerAmounts(){
+        String channel="支付宝";
+        String prefix="账单详情|模拟商户|",suffix="|交易成功|支付时间|2025-01-03 09:01:59|付款方式|示例银行卡";
+        String[] variants={"−|12|.40","-|12|.|40","-|1|2|.|4|0","﹣12.4 元","－|￥|12.40",
+            "支出12.40元","负12.40","金额：-12.40元","¥-12.40","−\u200b12.40","— 12．40"};
+        for(String s:variants){
+            ProbeResult r=page(channel,true,prefix+s+suffix);
+            check(r.cents==1240 && r.status.endsWith("支出"),"header variant "+s+" -> "+r.status+" "+r.cents);
+        }
+        check(page(channel,true,prefix+"-12.40|-12.40"+suffix).cents==1240,"duplicate spoken labels");
+        check(page(channel,true,prefix+"-12.40|-16.00"+suffix).cents==0,"conflicting header");
+        check(page(channel,true,prefix+"+12.40"+suffix).cents==0,"positive blocked");
+        check(page(channel,true,prefix+"支出12.40元|退款成功"+suffix).cents==0,"refund blocked");
+        check(page(channel,true,prefix+"-12.40,交易成功|支付时间|2025-01-03 09:01:59").cents==1240,"combined status");
+        check(page(channel,true,prefix+"12.40"+suffix).status.contains("方向待核对"),"unsigned uncertain");
+        check(page(channel,true,prefix+"-12.40"+suffix+"|奖励|99.00元").cents==1240,"ignore reward");
+        check(page(channel,true,prefix+"商品说明|订单号00000000"+suffix+"|余额|50.00元").cents==0,"no header");
+        check(page(channel,true,prefix+"-|12|40"+suffix).cents==0,"no guessed cents");
+        check(page(channel,true,prefix+"-1,234.50"+suffix).cents==123450,"grouped amount");
+        PaymentView v=new PaymentView(channel,true);
+        for(String s:(prefix+"交易成功|支付时间|2025-01-03 09:01:59").split("\\|"))v.accept(s,null,null,false);
+        v.accept("-12.40",new PaymentView.Box(300,230,700,280),null,false);
+        check(v.result().cents==1240,"out of order top");
+        v.accept("-99.00",new PaymentView.Box(300,800,700,850),null,false);
+        check(v.result().cents==1240,"unrelated lower value");
+        check(!v.amountSummary().contains("12.40") && !v.amountSummary().contains("模拟商户"),"diagnostic privacy");
+        v=new PaymentView(channel,true);
+        for(String s:prefix.split("\\|"))v.accept(s,null,null,false);
+        v.altAmount("支出12.40元",null);
+        for(String s:suffix.split("\\|"))v.accept(s,null,null,false);
+        check(v.result().cents==1240,"amount in description");
+        check(!new PaymentView("微信支付",true).seen(),"empty wx window");
+    }
     public static void main(String[] args){
+        headerAmounts();
         transactions();
         check(ProbeResult.plausibleStart("返回\n微信支付\n"),"wallet toolbar");
         check(ProbeResult.plausibleStart("月记模拟付款页\n支付成功\n¥16.80"),"sample header");

@@ -21,6 +21,7 @@ final class PaymentView {
     private static final Pattern BLOCKED=Pattern.compile("密码|验证码|动态码|校验码|付款码|安全码");
     private static final Pattern REVERSED=Pattern.compile("已退[还回款]|已被退|已过期|已撤销|交易关闭|交易失败|退款成功|已取消|退回中");
     private final String channel;
+    private final AliHeader ali;
     final boolean extended;
     private final boolean wx;
     private final StringBuilder receipt=new StringBuilder();
@@ -35,10 +36,92 @@ final class PaymentView {
         this.channel=channel;
         wx="微信支付".equals(channel);
         extended=enabled && (wx || "支付宝".equals(channel));
+        ali=extended && !wx?new AliHeader():null;
     }
     boolean seen(){return seen;}
     boolean finished(){return blocked || (!extended && !receiptPossible);}
     void input(){editable=true;}
+    void altAmount(String s,Box pos){
+        if(ali!=null && s.length()<60)ali.accept(s,pos,true);
+    }
+    String amountSummary(){return ali==null?"":ali.summary();}
+
+    /** Assemble only adjacent monetary fragments in the bill header. Do not scan the
+     * transaction time, rewards, bank or item text for possible amounts. */
+    private static final class AliHeader {
+        private static final Pattern MONEY=Pattern.compile(
+            "(?:支付金额|交易金额|账单金额|实付金额|金额|实付)?[:，,]?(?:人民币)?"+
+            "(支出|收入|负|[-+])?¥?([-+])?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})(?:\\.\\d{1,2})?)(元?)");
+        private static final Pattern PIECE=Pattern.compile("(?:支出|收入|负|[-+¥])?¥?(?:[\\d,.]{1,12})?元?|元");
+        final Set<Long> negative=new HashSet<>(),unsigned=new HashSet<>();
+        boolean positive,beyondStatus,beyondHeader,bad;
+        int fragments;
+        String pending="";
+        Box last;
+        void flush(){
+            if(!pending.isEmpty())add(pending);
+            pending="";last=null;
+        }
+        private void add(String s){
+            Matcher m=MONEY.matcher(s);
+            if(!m.matches())return;
+            String direction=m.group(1),sign=m.group(2),number=m.group(3);
+            if("+".equals(direction)||"收入".equals(direction)||"+".equals(sign)){positive=true;return;}
+            if(!number.contains(".") && m.group(4).isEmpty())return;
+            long value=cents(number);
+            if(direction!=null || sign!=null)negative.add(value);else unsigned.add(value);
+        }
+        void accept(String raw,Box pos,boolean description){
+            String s=Payment.normalize(raw).replaceAll("[\\s\\u00a0\\u200b-\\u200f\\u202a-\\u202e\\ufeff]","")
+                .replaceAll("[−－﹣–—]","-").replace('＋','+').replace('．','.');
+            if(s.isEmpty())return;
+            if(s.matches(".*(?:支付时间|付款方式|关联记录|商品说明|账单管理|支付奖励|交易单号).*")){
+                if(!description){flush();beyondHeader=true;}
+                return;
+            }
+            // Some WebViews report the status before the amount in traversal order.
+            boolean top=pos!=null && pos.top>=0 && pos.bottom>pos.top && pos.bottom<=380;
+            if((beyondHeader||beyondStatus) && !top)return;
+            if(s.matches(".*(?:退款|已退回|交易关闭|交易失败).*")){bad=true;return;}
+            if(description){
+                if(s.contains("¥") || s.contains("元") || s.matches(".*[-+负支出收入].*"))add(s);
+                return;
+            }
+            boolean ends=s.endsWith("交易成功")||s.endsWith("支付成功");
+            if(ends)s=s.substring(0,s.length()-4).replaceFirst("[,，]$","");
+            if(!s.isEmpty() && PIECE.matcher(s).matches()){
+                fragments++;
+                boolean sameLine=last==null || pos==null || last.bottom<=last.top || pos.bottom<=pos.top ||
+                    (last.bottom>=pos.top && pos.bottom>=last.top);
+                if(!sameLine || pending.length()+s.length()>30 || s.matches("^[-+支负收].*") ||
+                    (pending.matches(".*\\.\\d{2}元?") && !s.equals("元")))flush();
+                pending+=s;
+                last=pos;
+            }else{
+                flush();
+                if(!s.isEmpty())add(s);
+            }
+            if(ends){flush();beyondStatus=true;}
+        }
+        String summary(){
+            flush();
+            return " 金额片段"+fragments+" 负"+negative.size()+" 无符号"+unsigned.size()+(positive?" 正号":"");
+        }
+        ProbeResult bill(String merchant,String when){
+            flush();
+            String channel="支付宝账单详情";
+            if(bad || positive)return failure("交易方向需核对",channel,"存在收入或退款标志，未作为支出。");
+            Set<Long> values=new HashSet<>(negative);
+            values.addAll(unsigned);
+            if(values.size()!=1 || values.contains(0L))
+                return failure(AMOUNT,channel,values.isEmpty()?"未读到完整金额，请让账单顶部和支付时间同时可见。":
+                    "金额为零或候选不唯一，已停止推断。");
+            boolean uncertain=negative.isEmpty();
+            return new ProbeResult(uncertain?"金额可读 · 方向待核对":"账单 · 支出",channel,
+                "支付时间   "+when+(uncertain?"\n未读取到收支符号，请对照原账单。":"\n仅供核对，不写账本。"),
+                values.iterator().next(),merchant);
+        }
+    }
 
     // Use relative window coordinates; a card's text can be left of centre even on the right.
     static final class Box {
@@ -111,6 +194,11 @@ final class PaymentView {
             line=line.trim();
             if(line.isEmpty())continue;
             String compact=line.replaceAll("\\s+","");
+            if(ali!=null){
+                ali.accept(line,pos,false);
+                if(compact.endsWith("交易成功") && !compact.equals("交易成功"))fields.append("交易成功\n");
+                if(compact.endsWith("支付成功") && !compact.equals("支付成功"))fields.append("支付成功\n");
+            }
             if(wx && compact.matches("转账[-—]?转给.+"))payee=name(compact.replaceFirst("^转账[-—]?转给",""));
             if(wx && payee.isEmpty() && compact.endsWith("已收款") && compact.length()>3 &&
                !compact.matches(".*(?:你|我|本人)已收款"))payee=name(compact.substring(0,compact.length()-3));
@@ -204,6 +292,7 @@ final class PaymentView {
                 if(!success && !pending)return fail("交易状态不明确","请显示交易状态后再试。");
                 String when=time(f,transfer?"转账时间":"支付时间|付款时间|交易时间");
                 if(when.isEmpty())return fail("交易时间不明确","请完整显示交易时间。");
+                if(ali!=null)return ali.bill(billName,when);
                 String head=f.split("当前状态|转账时间|收款时间|支付时间|付款时间|交易时间|交易成功|支付成功",2)[0];
                 long value=0;
                 for(String line:head.split("\\n")){

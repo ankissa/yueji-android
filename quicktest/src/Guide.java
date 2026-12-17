@@ -10,7 +10,7 @@ import io.github.ankissa.yueji.quicktest.R;
 import static io.github.ankissa.yueji.Ui.*;
 
 public final class Guide extends Activity {
-    private TextView connection,access,gesture;
+    private TextView connection,access,gesture,diagnostics;
     private Button arm;
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final Runnable poll=new Runnable(){
@@ -35,6 +35,18 @@ public final class Guide extends Activity {
         toggle.setChecked(prefs.getBoolean("extended",false));
         toggle.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("extended",on).apply());
         append(extra,toggle,6);
+        LinearLayout feedback=card(page);
+        heading(feedback,"本次诊断");
+        note(feedback,"最近 5 次触发，仅在内存中保留状态和计数。可复制给开发者，不含交易内容。");
+        diagnostics=note(feedback,"");
+        diagnostics.setTextIsSelectable(true);
+        button(feedback,"复制诊断",false,()->{
+            String report=ProbeService.report();
+            if(report.isEmpty()){ProbeService.toast(this,"还没有可复制的诊断");return;}
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.2.1\n"+report));
+            ProbeService.toast(this,"已复制诊断");
+        });
+        button(feedback,"清空诊断",false,()->{ProbeService.forget();update();});
         LinearLayout service=card(page);
         heading(service,"1   连接无障碍服务");
         connection=text(service,"",16,GREEN,true,8);
@@ -60,11 +72,14 @@ public final class Guide extends Activity {
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
         note(page,"识别结果仅在本机短暂显示。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.2.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        text(page,"QuickTest   0.2.1    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}
     private void update(){
+        String report=ProbeService.report();
+        String display=report.isEmpty()?"暂无诊断":report;
+        if(!display.contentEquals(diagnostics.getText()))diagnostics.setText(display);
         ProbeService s=ProbeService.live;
         connection.setTextColor(s==null?WARN:GREEN);
         connection.setText(s!=null?"已连接，可以测试":ProbeService.granted(this)?
