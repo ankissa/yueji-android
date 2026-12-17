@@ -1,6 +1,7 @@
 package io.github.ankissa.yueji;
 
 import java.math.BigDecimal;
+import static io.github.ankissa.yueji.ProbeResult.Kind;
 import java.util.*;
 import java.util.regex.*;
 
@@ -42,10 +43,10 @@ final class WechatOcr {
     private ProbeResult uncertain(){
         return fail("O4","无法确认金额","请让单笔金额和状态完整显示。不会猜测小数点或自动入账。");
     }
-    private ProbeResult success(String type,long cents,String name,String detail){
+    private ProbeResult success(String type,long cents,String name,String detail,Kind kind,String timestamp){
         if(cents<=0)return uncertain();
         code="OCR-OK";
-        return new ProbeResult(type,WX,detail+"\n请对照原页核对，不写账本。",cents,name);
+        return new ProbeResult(type,WX,detail,cents,name,kind,timestamp);
     }
     // Convert just the region being read. Add a white margin for line segmentation.
     private String read(int x,int y,int right,int bottom,int mode,boolean digits,int cardGreen){
@@ -115,8 +116,8 @@ final class WechatOcr {
             long value=money(amount);
             if(value==0)return uncertain();
             if(direction==WechatTransfer.RECEIVED)
-                return success(ProbeResult.RECEIVED,value,"","微信聊天 · 自己发出的收款回执");
-            return success(paid?"转出 · 已被接收":"转出 · 待对方收款",value,"","微信聊天 · 最下方可辨认的右侧卡片");
+                return success(ProbeResult.RECEIVED,value,"","微信聊天 · 自己发出的收款回执",direction.kind(),"");
+            return success(paid?"转出 · 已被接收":"转出 · 待对方收款",value,"","微信聊天 · 最下方可辨认的右侧卡片",direction.kind(),"");
         }
         return incoming?fail("O5-左侧","只有左侧卡片","请显示右侧收款回执或转出卡片，或打开转账详情。"):null;
     }
@@ -152,7 +153,12 @@ final class WechatOcr {
     }
     private static String time(String text,String label){
         Matcher m=Pattern.compile(label+"[:“”]?\\s*(\\d{4}年\\d{1,2}月\\d{1,2}日)\\s*(\\d{1,2}:\\d{2}:\\d{2})").matcher(text);
-        return m.find()?label+"  "+m.group(1)+" "+m.group(2):label+"未识别";
+        return m.find()?m.group(1)+" "+m.group(2):"";
+    }
+    private ProbeResult transfer(String status,long cents,String name,String text,WechatTransfer direction){
+        String label=direction==WechatTransfer.RECEIVED?"收款时间":"转账时间";
+        String stamp=time(text,label);
+        return success(status,cents,name,label+(stamp.isEmpty()?"未识别":"  "+stamp),direction.kind(),stamp);
     }
     private static String payee(String text){
         Matcher m=Pattern.compile("(?:转账[-一]?转给([^\\n]{1,24})|^([^\\n]{1,24}?)已收款)",Pattern.MULTILINE).matcher(text);
@@ -176,7 +182,7 @@ final class WechatOcr {
             if(!m.group(1).equals("1") || RETURNED.matcher(summary).find())
                 return fail("O7","红包状态需核对","多人红包或退款不能直接作为个人收支。");
             long value=money(m.group(2));
-            return m.find()?uncertain():success("红包总额 · 方向待核对",value,"","单个红包 · 不累加领取明细");
+            return m.find()?uncertain():success("红包总额 · 方向待核对",value,"","单个红包 · 不累加领取明细",Kind.PACKET,"");
         }
         ProbeResult card=chat();
         if(card!=null)return card;
@@ -198,14 +204,14 @@ final class WechatOcr {
             String name=payee(text);
             WechatTransfer direction=WechatTransfer.detail(text,amount,!name.isEmpty() && text.contains("已收款"));
             if(direction==WechatTransfer.RECEIVED)
-                return success(ProbeResult.RECEIVED,value,"",time(text,"收款时间"));
+                return transfer(ProbeResult.RECEIVED,value,"",text,direction);
             if(direction==WechatTransfer.SENT)
-                return success("转出 · 对方已收款",value,name,time(text,"转账时间"));
+                return transfer("转出 · 对方已收款",value,name,text,direction);
             if(direction==WechatTransfer.PENDING)
-                return success("转出 · 待对方收款",value,name,time(text,"转账时间"));
+                return transfer("转出 · 待对方收款",value,name,text,direction);
             return fail(direction==WechatTransfer.CONFLICT?"O3-冲突":"O3-方向","无法确认收支方向","请核对收款状态，显示完整的微信账单详情。");
         }
         if(plus)return uncertain();
-        return success("付款成功 · 金额待核对",value,"","微信付款结果");
+        return success("付款成功 · 金额待核对",value,"","微信付款结果",Kind.EXPENSE,"");
     }
 }

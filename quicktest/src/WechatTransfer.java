@@ -13,6 +13,15 @@ enum WechatTransfer {
     private static final Pattern FROM=Pattern.compile("转账[-一—]?(?:来自|收到)|收到来自|收到转账|转账收入");
     private static final Pattern TO=Pattern.compile("转账[-一—]?转给");
 
+    ProbeResult.Kind kind(){
+        switch(this){
+            case RECEIVED:return ProbeResult.Kind.RECEIPT;
+            case SENT:return ProbeResult.Kind.SENT;
+            case PENDING:return ProbeResult.Kind.PENDING;
+            default:throw new IllegalStateException("Unresolved transfer");
+        }
+    }
+
     static WechatTransfer rightCard(boolean sent,boolean received,boolean waiting){
         if((sent?1:0)+(received?1:0)+(waiting?1:0)!=1)return UNKNOWN;
         return received?RECEIVED:sent?SENT:PENDING;

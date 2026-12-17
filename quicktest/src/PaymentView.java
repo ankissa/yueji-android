@@ -39,6 +39,28 @@ final class PaymentView {
         ali=extended && !wx?new AliHeader():null;
     }
     boolean seen(){return seen;}
+
+    // An image is a fallback for missing information only. Never retry an
+    // unsafe page, refund, explicit conflict or a completed text result.
+    static boolean canCapture(String channel,String entry,int sdk,boolean consent){
+        return consent && sdk>=30 && "微信支付".equals(channel) &&
+            ("无障碍快捷方式".equals(entry) || "控制中心".equals(entry));
+    }
+    boolean needsImage(ProbeResult result){
+        if(!wx || blocked || result.cents>0 || (editable && !chatControl && !transferLabel))return false;
+        switch(result.status){
+            case EMPTY:case WRONG:case AMOUNT:case "转账金额不明确":
+            case "未确认转账方向":case "未找到可读的转账卡片":
+            case "交易状态不明确":case "交易时间不明确":return true;
+            default:return false;
+        }
+    }
+    static boolean sensitive(CharSequence label){
+        if(label==null)return false;
+        String s=label.toString();
+        return BLOCKED.matcher(s).find() || REVERSED.matcher(s).find() ||
+            Payment.has(s,"输入金额|支付中|待付款|未支付|确认付款|确认支付|指纹支付|人脸验证");
+    }
     boolean finished(){return blocked || (!extended && !receiptPossible);}
     void input(){editable=true;}
     void altAmount(String s,Box pos){
@@ -118,8 +140,8 @@ final class PaymentView {
                     "金额为零或候选不唯一，已停止推断。");
             boolean uncertain=negative.isEmpty();
             return new ProbeResult(uncertain?"金额可读 · 方向待核对":"账单 · 支出",channel,
-                "支付时间   "+when+(uncertain?"\n未读取到收支符号，请对照原账单。":"\n仅供核对，不写账本。"),
-                values.iterator().next(),merchant);
+                "支付时间   "+when+(uncertain?"\n未读取到收支符号，请对照原账单。":""),
+                values.iterator().next(),merchant,uncertain?Kind.UNSIGNED:Kind.EXPENSE,when);
         }
     }
 
@@ -257,7 +279,7 @@ final class PaymentView {
             String hint=count>1?"多张转账卡片，取最下方可见的右侧卡片。":"仅核对当前可见卡片。";
             String status=direction==WechatTransfer.RECEIVED?RECEIVED:latest.sent?"转出 · 已被接收":"转出 · 待对方收款";
             return new ProbeResult(status,"微信聊天",
-                hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title);
+                hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title,direction.kind(),"");
         }
         if(unknown || received || transferLabel)return fail("未确认转账方向",
             "无法确定卡片方向或只读到收款回执。请打开对应转账详情。");
@@ -290,7 +312,7 @@ final class PaymentView {
                     long amount=cents(red.group(2));
                     if(amount<=0 || red.find())return fail(AMOUNT,"请核对红包详情。");
                     return new ProbeResult("红包总额 · 方向待核对","微信红包",
-                        "仅取一个红包的总额，不累加领取明细。请确认收发方向。",amount,"");
+                        "仅取一个红包的总额，不累加领取明细。请确认收发方向。",amount,"",Kind.PACKET,"");
                 }
             }
             if(editable)return unsafe(channel);
@@ -319,13 +341,14 @@ final class PaymentView {
                 if(transfer && direction==WechatTransfer.RECEIVED){
                     String collected=time(f,"收款时间");
                     return new ProbeResult(RECEIVED,bill?"微信账单详情":"微信转账详情",
-                        (collected.isEmpty()?"收款时间未识别":"收款时间   "+collected)+"\n仅供核对，不写账本。",value,"");
+                        (collected.isEmpty()?"收款时间未识别":"收款时间   "+collected),value,"",Kind.RECEIPT,collected);
                 }
                 if(transfer && direction!=WechatTransfer.SENT && direction!=WechatTransfer.PENDING)
                     return fail("转账方向需核对","请显示金额符号和收款状态。");
                 return new ProbeResult(transfer?(direction==WechatTransfer.PENDING?"转出 · 待对方收款":"转出 · 对方已收款"):"账单 · 支出",
                     transfer && !bill?"微信转账详情":(wx?"微信":"支付宝")+"账单详情",
-                    (transfer?"转账时间   ":"支付时间   ")+when+"\n仅供核对，不写账本。",value,transfer?payee:billName);
+                    (transfer?"转账时间   ":"支付时间   ")+when,value,transfer?payee:billName,
+                    transfer?direction.kind():Kind.EXPENSE,when);
             }
         }
         if(!receiptPossible || editable)return fail(WRONG,extended?"未匹配单笔交易。请显示完整卡片、状态或账单上半页。":"如需读取详情或转账卡片，请在绿色测试图标中开启扩展识别。");

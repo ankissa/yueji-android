@@ -32,7 +32,7 @@ public final class ProbeService extends AccessibilityService {
     private String via;
     private volatile int generation;
     private int window;
-    private boolean capturing;
+    private boolean capturing,checkSafety,imageBlocked;
     private ResultPanel panel;
     // Main thread only. No platform exception messages, node content, names or amounts.
     private static final java.util.ArrayDeque<String> reports=new java.util.ArrayDeque<>();
@@ -43,7 +43,7 @@ public final class ProbeService extends AccessibilityService {
     private String app,amountInfo,stop;
 
     private String summary(ProbeResult result){
-        if(capturing)return "微信 OCR "+("OCR-OK".equals(stop)?"OK":stop);
+        if(capturing)return "微信 文字→OCR "+("OCR-OK".equals(stop)?"OK":stop)+" ×"+attempts+" 节点"+visited;
         String code=result.cents>0?"OK":!stop.isEmpty()?stop:
             ProbeResult.EMPTY.equals(result.status)?(visited==1?"E1":visible==0?"E2":"E3"):
             ProbeResult.LOST.equals(result.status)?"W0":ProbeResult.AMOUNT.equals(result.status)?"A0":
@@ -140,6 +140,7 @@ public final class ProbeService extends AccessibilityService {
     }
     private void start(String via) {
         if(capturing){toast(this,"微信识别中，请稍候");return;}
+        if(panel!=null && previewActive()){toast(this,"请先处理当前结果");return;}
         clear();
         this.via=via;
         started=SystemClock.elapsedRealtime();
@@ -177,13 +178,11 @@ public final class ProbeService extends AccessibilityService {
                     if(attempts>1 && Build.VERSION.SDK_INT<33 && !root.refresh()){
                         show(ProbeResult.lost());return;
                     }
-                    if(Build.VERSION.SDK_INT>=30 && Payment.WX.contentEquals(String.valueOf(root.getPackageName())) &&
-                        ("无障碍快捷方式".equals(via) || "控制中心".equals(via)) &&
-                        getSharedPreferences("test",MODE_PRIVATE).getBoolean("wxOcr",false)){
-                        if(root.isPassword() || window<0){show(ProbeResult.unsafe(channel));return;}
-                        captureWechat();
-                        return;
-                    }
+                    boolean fallback=PaymentView.canCapture(channel,via,Build.VERSION.SDK_INT,
+                        getSharedPreferences("test",MODE_PRIVATE).getBoolean("wxOcr",false));
+                    if(root.isPassword() || window<0){show(ProbeResult.unsafe(channel));return;}
+                    checkSafety=fallback;
+                    imageBlocked=false;
                     boolean expanded=getSharedPreferences("test",MODE_PRIVATE).getBoolean("extended",false);
                     PaymentView page=new PaymentView(channel,expanded);
                     Rect frame=new Rect();
@@ -192,8 +191,9 @@ public final class ProbeService extends AccessibilityService {
                         show(ProbeResult.unsafe(channel));return;
                     }
                     if(elapsed()>3000){show(ProbeResult.lost());return;}
-                    if(!page.seen() && retry(page))return;
-                    if(page.seen() || elapsed()>=2000) {
+                    if(imageBlocked){show(ProbeResult.unsafe(channel));return;}
+                    if(!page.seen() && !fallback && retry(page))return;
+                    if(page.seen() || fallback || elapsed()>=2000) {
                         parse(channel,page);return;
                     }
                 }
@@ -246,6 +246,9 @@ public final class ProbeService extends AccessibilityService {
         if(depth>45 || ++visited>480 || elapsed()>3000){stop="L1";return false;}
         if(node.isPassword()){stop="P1";return false;}
         if(node.getWindowId()!=window){stop="W1";return false;}
+        if(checkSafety && node.isVisibleToUser() &&
+            (PaymentView.sensitive(node.getContentDescription()) ||
+                (!node.isEditable() && PaymentView.sensitive(node.getText()))))imageBlocked=true;
         if(node.isEditable()){
             skipped++;
             page.input();
@@ -272,7 +275,7 @@ public final class ProbeService extends AccessibilityService {
                     page.altAmount(alt.toString(),pos);
             }
         }
-        for(int i=0;!page.finished() && i<node.getChildCount();i++){
+        for(int i=0;(checkSafety || !page.finished()) && i<node.getChildCount();i++){
             AccessibilityNodeInfo child=node.getChild(i);
             if(child==null){missing++;continue;}
             try{if(!collect(child,page,depth+1,frame,bubble))return false;}
@@ -292,13 +295,16 @@ public final class ProbeService extends AccessibilityService {
                 AccessibilityNodeInfo root=null;
                 try {
                     root=getRootInActiveWindow();
-                    if(root==null || root.getWindowId()!=window ||
+                    if(root==null || root.isPassword() || root.getWindowId()!=window ||
                        !channel.equals(ProbeResult.channel(String.valueOf(root.getPackageName()),Sample.visible))){
                         show(ProbeResult.lost());return;
                     }
                 } catch(RuntimeException e){show(ProbeResult.lost());return;}
                 finally{if(root!=null)root.recycle();}
                 amountInfo=page.amountSummary();
+                if(checkSafety && page.needsImage(value)){
+                    captureWechat();return;
+                }
                 if(ProbeResult.AMOUNT.equals(value.status) && retry(page))return;
                 show(value);
             });
@@ -306,15 +312,19 @@ public final class ProbeService extends AccessibilityService {
     }
     // Window-state events are filtered to the wallets. Check only the window id while
     // an amount is visible, so switching to another app also clears the overlay.
-    private void guardPanel(){
-        if(panel==null)return;
+    boolean previewActive(){
         AccessibilityNodeInfo root=null;
         try{
+            if(panel==null || live!=this || locked(this))return false;
             root=getRootInActiveWindow();
-            if(locked(this) || root==null || root.getWindowId()!=window){clear();return;}
-            main.postDelayed(this::guardPanel,450);
-        }catch(RuntimeException ignored){clear();}
+            return root!=null && !root.isPassword() && root.getWindowId()==window &&
+                app.equals(ProbeResult.channel(String.valueOf(root.getPackageName()),Sample.visible));
+        }catch(RuntimeException ignored){return false;}
         finally{if(root!=null)root.recycle();}
+    }
+    private void guardPanel(){
+        if(!previewActive()){clear();return;}
+        main.postDelayed(this::guardPanel,450);
     }
     private void show(ProbeResult result) {
         if(locked(this) || live!=this){clear();return;}
@@ -335,7 +345,7 @@ public final class ProbeService extends AccessibilityService {
         try{
             panel=new ResultPanel(this,result,via,elapsed(),this::clear);
             if(result.cents>0)main.postDelayed(this::guardPanel,450);
-            main.postDelayed(this::clear,20000);
+            main.postDelayed(this::clear,result.cents>0?45000:20000);
         }catch(RuntimeException e){
             clear();
             toast(this,via+"已触发 · "+result.status+"，系统未显示结果浮窗");

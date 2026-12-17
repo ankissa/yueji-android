@@ -11,11 +11,19 @@ final class ProbeResult {
     static final String RECEIVED="收入 · 已收款";
     static final String LOST="未找到付款窗口", EMPTY="页面文字不可读", WRONG="未识别到交易页面",
             UNSAFE="此页面不适合识别", AMOUNT="实付金额不明确", OK="识别成功";
+    enum Kind { EXPENSE, SENT, RECEIPT, PENDING, PACKET, UNSIGNED }
+    final Kind kind;
+    final String timestamp;
     final String status,channel,detail;
     final long cents;
     final String merchant;
 
     ProbeResult(String status,String channel,String detail,long cents,String merchant) {
+        this(status,channel,detail,cents,merchant,Kind.EXPENSE,"");
+    }
+    ProbeResult(String status,String channel,String detail,long cents,String merchant,Kind kind,String timestamp) {
+        this.kind=kind;
+        this.timestamp=timestamp;
         this.status=status;
         this.channel=channel;
         this.detail=detail;
@@ -71,7 +79,7 @@ final class ProbeResult {
             }
         }
         if (Payment.has(name,"账户|账号|卡号|订单|流水|尾号|\\d{5}|\\*|[¥￥]")) name="";
-        return new ProbeResult(OK,channel,"请对照付款页核对。关闭后结果即清除。",p.amount,name);
+        return new ProbeResult(OK,channel,"请对照原页核对金额。",p.amount,name);
     }
     static ProbeResult unsafe(String channel) {
         return failure(UNSAFE,channel,"检测到输入框、敏感信息或复杂内容，已停止本次读取。");

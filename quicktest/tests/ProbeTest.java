@@ -44,11 +44,18 @@ public final class ProbeTest {
         paint(pixels,120,300,280,330,0xffffffff);
         String sent="测试甲已收款\n转账时间 2025年1月2日 12:34:56\n收款时间 2025年1月2日 12:35:00";
         ProbeResult transfer=scan(pixels,sent,"￥12.30");
+        java.time.LocalDateTime now=java.time.LocalDateTime.of(2026,3,1,15,42);
+        Draft debit=new Draft(transfer,now);
+        check(debit.when.equals("2025-01-02 12:34:56") && debit.direction.equals(Draft.OUT) &&
+            !debit.approximate && debit.channel.equals("微信") && debit.valid(),"OCR debit draft");
         check(transfer.cents==1230 && transfer.merchant.equals("测试甲") &&
             transfer.detail.contains("12:34:56") && !transfer.detail.contains("12:35:00"),"transfer OCR");
         check(scan(pixels,"转账-转给测试乙\n当前状态 对方已收钱","−1,200.50").cents==120050,"debit bill");
         String received="你已收款，资金已存入零钱\n转账时间 2025年1月2日 12:34:56\n收款时间 2025年1月2日 12:35:00";
         ProbeResult income=scan(pixels,received,"¥12.30");
+        Draft receivedDraft=new Draft(income,now);
+        check(receivedDraft.when.equals("2025-01-02 12:35:00") && receivedDraft.direction.equals(Draft.IN)
+            && !receivedDraft.approximate && receivedDraft.valid(),"OCR credit draft");
         check(income.cents==1230 && income.status.equals(ProbeResult.RECEIVED) &&
             income.detail.contains("12:35:00") && !income.detail.contains("12:34:56"),"receipt time for income");
         String credit="转账-来自测试甲\n当前状态 已存入零钱\n转账时间 2025年1月2日 12:34:56\n收款时间 ”2025年1月2日 12:35:00";
@@ -84,6 +91,12 @@ public final class ProbeTest {
         paint(pixels,64,180,312,278,orange);
         paint(pixels,84,380,336,478,orange);
         ProbeResult receipt=scan(pixels,"转账","已收款","¥8.88");
+        Draft chat=new Draft(receipt,now);
+        check(chat.approximate && chat.direction.equals(Draft.IN) && chat.when.equals("2026-03-01 15:42:00"),"chat fallback");
+        check(chat.similar(receivedDraft.when,false,1500) && receivedDraft.similar(chat.when,true,1500),"chat vs detail");
+        check(!chat.similar(receivedDraft.when,false,600001),"expire weak hints");
+        check(receivedDraft.similar(new Draft(bill,now).when,false,9000000),"bill vs detail");
+        check(!receivedDraft.similar(debit.when,false,1),"distinct exact times");
         check(receipt.cents==888 && receipt.status.equals(ProbeResult.RECEIVED),"right receipt with left original");
         check(scan(pixels,"转账","未收款").cents==0,"not accepted");
         check(scan(pixels,"转账","已退回").cents==0,"returned card");
@@ -216,7 +229,53 @@ public final class ProbeTest {
         check(v.result().cents==1240,"amount in description");
         check(!new PaymentView("微信支付",true).seen(),"empty wx window");
     }
+    static void review(){
+        java.time.LocalDateTime now=java.time.LocalDateTime.of(2026,3,1,15,42);
+        String wx="微信支付",key="无障碍快捷方式";
+        check(PaymentView.canCapture(wx,key,30,true),"opted in");
+        check(PaymentView.canCapture(wx,"控制中心",35,true),"tile");
+        check(!PaymentView.canCapture(wx,"手势入口",35,true),"untrusted launcher");
+        check(!PaymentView.canCapture(wx,key,29,true),"old OS");
+        check(!PaymentView.canCapture(wx,key,35,false),"no consent");
+        check(!PaymentView.canCapture("支付宝",key,35,true),"no Alipay capture");
+        check(!PaymentView.canCapture("模拟付款",key,35,true),"no demo capture");
+        PaymentView p=new PaymentView(wx,true);
+        check(p.needsImage(p.result()),"single empty node");
+        p.accept("支付成功",null,null,false);
+        check(p.needsImage(p.result()),"missing price");
+        p.accept("¥5.50",null,null,false);
+        check(p.result().cents==550 && !p.needsImage(p.result()),"text wins");
+        p.accept("付款码",null,null,false);
+        check(!p.needsImage(p.result()),"never retry sensitive page");
+        for(String s:new String[]{"验证码","密码","已退款","交易关闭","已退回","确认支付"})
+            check(PaymentView.sensitive(s),"stop on "+s);
+        PaymentView input=new PaymentView(wx,true);input.input();
+        check(!input.needsImage(input.result()),"blank input screen");
+        for(String s:new String[]{"转账方向需核对","转账状态冲突","红包封面不含金额","交易状态需核对",ProbeResult.UNSAFE}){
+            PaymentView v=new PaymentView(wx,true);
+            check(!v.needsImage(ProbeResult.failure(s,wx,"")),"preserve stop");
+        }
+        Draft packet=new Draft(page(wx,true,"测试的红包|1个红包共1.20元"),now);
+        check(packet.direction.isEmpty() && !packet.valid() && packet.category.equals("红包"),"choose direction");
+        packet.direction=Draft.IN;
+        check(packet.valid(),"confirmed direction");
+        Draft ali=new Draft(page("支付宝",true,"账单详情|测试商店|-5.50|交易成功|支付时间|2026-03-01 04:05:06"),now);
+        check(ali.valid() && !ali.approximate && ali.when.equals("2026-03-01 04:05:06")
+            && ali.direction.equals(Draft.OUT) && ali.channel.equals("支付宝"),"alipay bill");
+        Draft unsigned=new Draft(page("支付宝",true,"账单详情|测试商店|5.50|交易成功|支付时间|2026-03-01 04:05:06"),now);
+        check(!unsigned.valid() && unsigned.direction.isEmpty(),"unsigned must choose");
+        try{
+            new Draft(new ProbeResult("pending",wx,"",250,"",ProbeResult.Kind.PENDING,""),now);
+            check(false,"pending accepted");
+        }catch(IllegalArgumentException expected){check(true,"pending rejected");}
+        for(String s:new String[]{"-1.00","+3","1.231","0","","12.3.4","100000000","30,000","1e2","NaN"})
+            check(Draft.parseMoney(s)==0,"invalid money");
+        check(Draft.parseMoney("0.01")==1 && Draft.parseMoney("100")==10000 && Draft.parseMoney("1.2")==120,"exact cents");
+        check(!Draft.validTime("2026-02-29 18:42:00") && !Draft.validTime("2026-06-21 24:00:00"),"strict date");
+        check(!Draft.validTime("2026-06-21 12:00") && Draft.validTime("2024-02-29 19:45:02"),"seconds required");
+    }
     public static void main(String[] args){
+        review();
         headerAmounts();
         transactions();
         ocr();

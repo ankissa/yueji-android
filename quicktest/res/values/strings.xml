@@ -1,5 +1,5 @@
 <resources>
-    <string name="description">主动触发时读取付款结果、交易详情或模拟页。另行开启微信 OCR 后，使用双指上滑、无障碍按钮或控制中心可单次截取微信窗口（Android 11–13 为屏幕），可能包含聊天内容。仅本机识别，不保存图片、不记账、不联网。</string>
+    <string name="description">主动触发时读取付款结果、交易详情或模拟页。另行开启微信 OCR 后，文字不足时，双指上滑、无障碍按钮或控制中心可单次截取微信窗口（Android 11–13 为屏幕），可能包含聊天内容。仅本机识别，不保存图片、不联网。确认后仅保存至独立测试账本。</string>
     <style name="ProbeTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F3F6F2</item>
         <item name="android:colorAccent">#106957</item>

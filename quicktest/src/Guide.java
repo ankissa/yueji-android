@@ -19,15 +19,17 @@ public final class Guide extends Activity {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         LinearLayout page=page(this);
-        text(page,"月记    /    03     快捷测试",14,GREEN,true,6);
-        text(page,"试读单笔交易",27,INK,true,4);
-        note(page,"只显示本次结果，不写账本。建议先用模拟页。");
+        text(page,"月记    /    04     快捷测试",14,GREEN,true,6);
+        text(page,"快捷记一笔",27,INK,true,4);
+        note(page,"先核对，再确认。只保存到本机测试账本，与正式版隔离。");
+        button(page,"查看测试账本",true,()->startActivity(new Intent(this,TestBook.class)));
+        button(page,"打开模拟付款页",false,()->startActivity(new Intent(this,Sample.class)));
         SharedPreferences prefs=getSharedPreferences("test",MODE_PRIVATE);
         LinearLayout ocr=card(page);
         heading(ocr,"微信 · 本机 OCR");
         note(ocr,"打开微信转账、红包或单笔账单详情，从底部双指上滑或点控制中心「月记识别」。在聊天页请完整显示右侧卡片，收款后核对「收入 · 已收款」。");
-        String disclosure=Build.VERSION.SDK_INT>=34?"每次触发截取一次当前微信窗口，可能包含聊天和交易信息。":
-            "每次触发截取一次当前屏幕，可能包含聊天、通知及其他应用的浮窗。请全屏使用。";
+        String disclosure=Build.VERSION.SDK_INT>=34?"文字不足时截取一次当前微信窗口，可能包含聊天和交易信息。":
+            "文字不足时截取一次当前屏幕，可能包含聊天、通知及其他应用的浮窗。请全屏使用。";
         Switch capture=new Switch(this);
         capture.setText("允许微信单次截屏识别");
         capture.setTextSize(16);capture.setTextColor(GREEN);
@@ -49,7 +51,7 @@ public final class Guide extends Activity {
         note(ocr,capture.isEnabled()?disclosure+"本机处理，不保存图片。黄色图标不触发截屏。":"本机系统低于 Android 11，仅支持文字识别。");
         LinearLayout extra=card(page);
         heading(extra,"扩展识别 · 无障碍文字");
-        note(extra,"支付宝账单请保持此项开启。微信开启 OCR 后优先单次截屏，两项设置相互独立。");
+        note(extra,"建议开启此项。支付宝账单只读文字。微信优先读文字，必要时再使用单独授权的本机 OCR。");
         note(extra,"仅在触发时检查当前可见文字和位置，可能接触聊天内容。跳过输入框，不保存原文。");
         Switch toggle=new Switch(this);
         toggle.setText("允许扩展识别");
@@ -67,7 +69,7 @@ public final class Guide extends Activity {
         button(feedback,"复制诊断",false,()->{
             String report=ProbeService.report();
             if(report.isEmpty()){ProbeService.toast(this,"还没有可复制的诊断");return;}
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.3.1\n"+report));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.4.0\n"+report));
             ProbeService.toast(this,"已复制诊断");
         });
         button(feedback,"清空诊断",false,()->{ProbeService.forget();update();});
@@ -87,7 +89,7 @@ public final class Guide extends Activity {
         LinearLayout test=card(page);
         heading(test,"3   试一次付款");
         note(test,"打开模拟页，点控制中心的「月记识别」或无障碍按钮。应显示 ¥16.80 和瑞幸咖啡。");
-        button(test,"打开模拟付款页",true,()->startActivity(new Intent(this,Sample.class)));
+        note(test,"浮窗可直接确认或编辑金额、方向、时间、渠道、分类和备注。点取消不保存。");
 
         LinearLayout tap=card(page);
         heading(tap,"可选   双击背部");
@@ -95,8 +97,8 @@ public final class Guide extends Activity {
         note(tap,"若能指定应用，选择黄色图标「月记·识别」，再临时开启下方入口。没有此选项就用控制中心。");
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
-        note(page,"识别结果仅在本机短暂显示。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.3.1    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        note(page,"确认后记录保留在本机，可在测试账本中删除。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
+        text(page,"QuickTest   0.4.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}
@@ -112,7 +114,7 @@ public final class Guide extends Activity {
             "备用入口：若系统支持，可在无障碍设置中为测试服务分配快捷按钮。");
         boolean armed=s!=null && s.armed();
         gesture.setText(armed?"已临时开启，10 分钟后或服务断开时自动关闭。":
-            "默认关闭。临时开启期间，其他应用也可能唤起此入口，结果只在屏幕上显示。");
+            "默认关闭。临时开启期间，其他应用也可能唤起此入口，仍须本人确认才能保存。");
         arm.setText(armed?"关闭手势入口":"临时开启 10 分钟");
     }
     private void toggleArm(){
