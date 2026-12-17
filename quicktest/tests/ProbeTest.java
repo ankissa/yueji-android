@@ -47,7 +47,26 @@ public final class ProbeTest {
         check(transfer.cents==1230 && transfer.merchant.equals("测试甲") &&
             transfer.detail.contains("12:34:56") && !transfer.detail.contains("12:35:00"),"transfer OCR");
         check(scan(pixels,"转账-转给测试乙\n当前状态 对方已收钱","−1,200.50").cents==120050,"debit bill");
-        check(scan(pixels,"我已收款\n转账时间").cents==0,"received transfer");
+        String received="你已收款，资金已存入零钱\n转账时间 2025年1月2日 12:34:56\n收款时间 2025年1月2日 12:35:00";
+        ProbeResult income=scan(pixels,received,"¥12.30");
+        check(income.cents==1230 && income.status.equals(ProbeResult.RECEIVED) &&
+            income.detail.contains("12:35:00") && !income.detail.contains("12:34:56"),"receipt time for income");
+        String credit="转账-来自测试甲\n当前状态 已存入零钱\n转账时间 2025年1月2日 12:34:56\n收款时间 ”2025年1月2日 12:35:00";
+        // A taller, narrow highlight in the avatar must not become the main amount.
+        paint(pixels,182,132,218,169,0xffffffff);
+        ProbeResult bill=scan(pixels,credit,"＋12.30");
+        check(bill.status.equals(ProbeResult.RECEIVED) && bill.cents==1230 && bill.detail.contains("12:35:00"),"signed credit");
+        WechatOcr avatar=new WechatOcr(pixels,400,880,(data,w,h,mode,numeric)->{
+            if(numeric)check(h<65,"selected price line below avatar");
+            return numeric?"+12.30":credit;
+        });
+        check(avatar.run().cents==1230,"credit below avatar");
+        check(scan(pixels,credit,"-12.30").cents==0,"negative credit blocked");
+        check(scan(pixels,credit,"+-12.30").cents==0,"mixed signs blocked");
+        check(scan(pixels,"转账-来自甲\n转账时间\n待收款","+12.30").cents==0,"unaccepted transfer");
+        check(scan(pixels,"转账时间\n收款时间\n已收款","¥12.30").cents==0,"missing recipient");
+        check(scan(pixels,received+"\n对方已收钱","¥12.30").cents==0,"contradictory roles");
+        check(scan(pixels,received+"\n已退回").cents==0,"reversed receipt");
         check(scan(pixels,sent+"\n已退回").cents==0,"returned transfer");
         check(scan(pixels,"验证码\n支付成功").cents==0,"sensitive content");
         for(String invalid:new String[]{"1230","1.00\n2.00","+1.00","0.00","1,22.00","1.001"})
@@ -61,7 +80,12 @@ public final class ProbeTest {
         paint(pixels,84,380,336,478,orange);
         check(scan(pixels,"转账","已被接收","¥8.88").cents==888,"right card with left receipt");
         check(scan(pixels,"转账","待对方收款","¥2.34").cents==234,"sent pending");
-        check(scan(pixels,"转账","已收款").cents==0,"receipt text on right");
+        java.util.Arrays.fill(pixels,dark);
+        paint(pixels,64,180,312,278,orange);
+        paint(pixels,84,380,336,478,orange);
+        ProbeResult receipt=scan(pixels,"转账","已收款","¥8.88");
+        check(receipt.cents==888 && receipt.status.equals(ProbeResult.RECEIVED),"right receipt with left original");
+        check(scan(pixels,"转账","未收款").cents==0,"not accepted");
         check(scan(pixels,"转账","已退回").cents==0,"returned card");
         paint(pixels,84,180,336,278,orange);
         check(scan(pixels,"微信红包","已被领完").cents==0,"never reuse older card for packet");
@@ -103,7 +127,15 @@ public final class ProbeTest {
         check(page(ali,true,aliBill.replace("-12.40","+12.40")).cents==0,"income not expense");
         check(page(ali,true,aliBill.replace("交易成功","交易关闭")).cents==0,"closed bill");
         check(page(wx,true,wxBill.replace("对方已收钱","已退回")).cents==0,"returned bill");
-        check(page(wx,true,detail.replace("测试甲已收款","你已收款")).cents==0,"incoming detail");
+        ProbeResult incoming=page(wx,true,detail.replace("测试甲已收款","你已收款，资金已存入零钱"));
+        check(incoming.cents==230 && incoming.status.equals(ProbeResult.RECEIVED) &&
+            incoming.detail.contains("09:06:20") && incoming.merchant.isEmpty(),"incoming detail");
+        String credit=wxBill.replace("转给测试乙","来自测试乙").replace("−48.00","+|48.00").replace("对方已收钱","已存入零钱");
+        check(page(wx,true,credit).status.equals(ProbeResult.RECEIVED) && page(wx,true,credit).cents==4800,"split plus bill");
+        check(page(wx,true,credit.replace("已存入零钱","待收款")).cents==0,"pending credit");
+        check(page(wx,true,credit.replace("已存入零钱","已退回")).cents==0,"reversed credit");
+        check(page(wx,true,credit.replace("+|","-")).cents==0,"conflict in credit");
+        check(page(wx,true,wxBill.replace("−","+")).cents==0,"conflict in debit");
         check(page(wx,true,detail.replace(time,"2025年2月31日 08:12:01")).cents==0,"invalid time");
         check(page(wx,false,detail).cents==0 && page(ali,false,aliBill).cents==0,"opt-in");
         check(page(wx,true,"微信支付|支付成功|¥8.80|商户：模拟咖啡").cents==880,"previous payment");
@@ -111,6 +143,13 @@ public final class ProbeTest {
         view=new PaymentView(wx,true);
         card(view,left,"¥8.00","已收款","转账");
         check(view.result().cents==0,"left receipt alone");
+        view=new PaymentView(wx,true);
+        card(view,top,"¥12.00","已被接收","转账");
+        card(view,left,"¥8.00","已被接收","转账");
+        card(view,right,"¥8.00","已收款","转账");
+        check(view.result().cents==800 && view.result().status.equals(ProbeResult.RECEIVED),"receipt instead of prior expense");
+        card(view,right,"已被接收");
+        check(view.result().cents==0,"conflicting status in one card");
         view=new PaymentView(wx,true);
         card(view,right,"转账 ¥25.00 已被接收");
         check(view.result().cents==0,"ordinary chat text");

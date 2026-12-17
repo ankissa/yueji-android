@@ -17,7 +17,7 @@ final class WechatOcr {
     private static final Pattern PRICE=Pattern.compile("-?[¥￥]?("+DECIMAL+")");
     private static final Pattern PACKET=Pattern.compile("(\\d+)个红包[,，]?共[¥￥]?("+DECIMAL+")元");
     private static final Pattern PRIVATE=Pattern.compile("密码|验证码|动态码|付款码|输入金额|安全码|支付中|待付款|未支付|已取消|交易关闭");
-    private static final Pattern RETURNED=Pattern.compile("已退回|已被退|已退还|已退款|退款成功|已过期|已失效|已撤销");
+    private static final Pattern RETURNED=Pattern.compile("已退回|已被退|已退还|已退款|退款成功|已过期|已失效|已撤销|退回中|交易失败");
     private static final String WX="微信 · 本机 OCR";
     String code="O0";
 
@@ -67,7 +67,7 @@ final class WechatOcr {
             }
             String raw=reader.read(data,width,height,mode,digits);
             return raw==null?"":raw.replaceAll("[ \\t\\r\\u00a0]","").replace('．','.').replace('￥','¥')
-                .replace('−','-').replace('－','-').replace('：',':').trim();
+                .replace('−','-').replace('－','-').replace('＋','+').replace('：',':').trim();
         }finally{Arrays.fill(data,(byte)0);}
     }
     static long money(String s){
@@ -95,23 +95,30 @@ final class WechatOcr {
             int x=edge[0],right=edge[1],cw=right-x,ch=bottom-y;
             if(x+right<w*.99){incoming=true;continue;}
             if(x+right<w*1.01 || x<w*.12 || right<w*.73)
-                return fail("O5","卡片方向不明","请打开转账详情再试。");
+                return fail("O5-位置","卡片方向不明","请打开转账详情再试。");
             int bg=green(at(right-cw/12,y+ch/2));
             String label=read(x+cw/40,y+ch*72/100,x+cw*43/100,bottom-ch/30,7,false,bg);
             String status=read(x+cw*26/100,y+ch*36/100,right-cw/25,y+ch*65/100,7,false,bg);
             if(label.contains("红包") || status.contains("领完") || status.contains("领取"))
                 return fail("O6","红包封面没有金额","请点开红包详情后再次触发。");
             if(RETURNED.matcher(status).find())return fail("O7","转账已失效","请核对原交易状态。");
+            // A receipt on our own side is for money we accepted. A receipt on
+            // the other side can be the acknowledgement for our own expense.
+            boolean received=status.matches("(?:你|您|我|本人)?已(?:收款|收钱|接收)|收款成功");
             boolean paid=status.contains("已被接收")||status.contains("对方已收");
             boolean waiting=status.contains("待对方")||status.contains("待收款")||status.contains("转账给");
-            if(!label.contains("转账") || (!paid && !waiting) || status.contains("已收款"))
-                return fail("O5","无法确认转出状态","请点开转账详情再试。");
+            if(!label.contains("转账"))return fail("O5-标签","无法确认转账卡片","请显示完整卡片，或点开详情。");
+            WechatTransfer direction=WechatTransfer.rightCard(paid,received,waiting);
+            if(direction==WechatTransfer.UNKNOWN)
+                return fail("O5-状态","无法确认转账状态","请点开转账详情再试。");
             String amount=read(x+cw*26/100,y+ch/12,right-cw/25,y+ch*38/100,7,true,bg);
             long value=money(amount);
             if(value==0)return uncertain();
+            if(direction==WechatTransfer.RECEIVED)
+                return success(ProbeResult.RECEIVED,value,"","微信聊天 · 自己发出的收款回执");
             return success(paid?"转出 · 已被接收":"转出 · 待对方收款",value,"","微信聊天 · 最下方可辨认的右侧卡片");
         }
-        return incoming?fail("O5","只有左侧卡片","请显示自己发出的转账，或打开转账详情。"):null;
+        return incoming?fail("O5-左侧","只有左侧卡片","请显示右侧收款回执或转出卡片，或打开转账详情。"):null;
     }
     // Find the large price line above the detail table. Ignore avatars, icons and thin dividers.
     private int[] mainLine(){
@@ -121,9 +128,19 @@ final class WechatOcr {
             int start=y;
             while(y<h/2 && ink(y))y++;
             int size=y-start;
-            if(size>w*.048 && size<w*.125 && size>best){top=start;best=size;}
+            if(size>w*.048 && size<w*.125 && size>best && widePrice(start,y)){top=start;best=size;}
         }
         return best==0?null:new int[]{Math.max(0,top-w/75),Math.min(h,top+best+w/75)};
+    }
+    // A bright patch inside a dark avatar can be taller than the actual amount.
+    // A price with a sign/currency and two decimals extends beyond the avatar.
+    private boolean widePrice(int start,int end){
+        int left=w,right=0;
+        for(int y=start;y<end;y+=3)for(int x=w/10;x<w*9/10;x+=3){
+            int v=gray(at(x,y));
+            if(dark?v>130:v<115){left=Math.min(left,x);right=Math.max(right,x);}
+        }
+        return right-left>w*.17;
     }
     private boolean ink(int y){
         int count=0;
@@ -133,15 +150,15 @@ final class WechatOcr {
         }
         return false;
     }
-    private static String time(String text){
-        Matcher m=Pattern.compile("转账时间[:]?\\s*(\\d{4}年\\d{1,2}月\\d{1,2}日)\\s*(\\d{1,2}:\\d{2}:\\d{2})").matcher(text);
-        return m.find()?"转账时间  "+m.group(1)+" "+m.group(2):"转账时间未识别";
+    private static String time(String text,String label){
+        Matcher m=Pattern.compile(label+"[:“”]?\\s*(\\d{4}年\\d{1,2}月\\d{1,2}日)\\s*(\\d{1,2}:\\d{2}:\\d{2})").matcher(text);
+        return m.find()?label+"  "+m.group(1)+" "+m.group(2):label+"未识别";
     }
     private static String payee(String text){
         Matcher m=Pattern.compile("(?:转账[-一]?转给([^\\n]{1,24})|^([^\\n]{1,24}?)已收款)",Pattern.MULTILINE).matcher(text);
         if(!m.find())return "";
         String s=m.group(1)!=null?m.group(1):m.group(2);
-        return s.matches("对方|我|你|本人|.*[\\d¥*<>].*")?"":s;
+        return s.matches("对方|我|你|您|本人|当前状态:?|.*[\\d¥*<>].*")?"":s;
     }
     ProbeResult run(){
         if(w<320 || h<w || h>w*4)return fail("O1","请使用竖屏","请全屏打开微信再试。");
@@ -164,20 +181,31 @@ final class WechatOcr {
         ProbeResult card=chat();
         if(card!=null)return card;
         int[] line=mainLine();
-        if(line==null)return fail("O3","没有检测到主金额","请完整显示单笔详情上方的金额与状态。");
+        if(line==null)return fail("O3-位置","没有检测到主金额","请完整显示单笔详情上方的金额与状态。");
         String text=read(0,h/10,w,h*69/100,6,false,-1);
         if(PRIVATE.matcher(text).find() || RETURNED.matcher(text).find())
             return fail("O7","已停止识别","页面包含敏感提示，或交易未成功。");
-        boolean bill=(text.contains("当前状态") || text.contains("转账时间")) &&
-            (text.contains("对方已收钱")||text.contains("对方已收款"));
-        boolean transfer=text.contains("转账时间") && text.contains("已收款") &&
-            !Payment.has(text,"(?:你|我|本人)已收款");
+        boolean transfer=text.contains("转账时间") || text.contains("收款时间") ||
+            (text.contains("当前状态") && Payment.has(text,"转账|对方已收|已收钱|已收款"));
         boolean paid=Payment.has(text,"支付成功|付款成功|交易成功|已支付成功");
-        if(!bill && !transfer && !paid)return fail("O3","未确认交易状态","请显示交易状态和金额，或打开对应的微信账单详情。");
+        if(!transfer && !paid)return fail("O3-字段","未确认交易状态","请显示交易状态和金额，或打开对应的微信账单详情。");
         String amount=read(w/12,line[0],w*11/12,line[1],7,true,-1);
-        long value=money(amount);
+        boolean plus=amount.startsWith("+");
+        if(amount.startsWith("+-"))return uncertain();
+        long value=money(plus?amount.substring(1):amount);
         if(value==0)return uncertain();
-        if(bill || transfer)return success("转出 · 对方已收款",value,payee(text),time(text));
+        if(transfer){
+            String name=payee(text);
+            WechatTransfer direction=WechatTransfer.detail(text,amount,!name.isEmpty() && text.contains("已收款"));
+            if(direction==WechatTransfer.RECEIVED)
+                return success(ProbeResult.RECEIVED,value,"",time(text,"收款时间"));
+            if(direction==WechatTransfer.SENT)
+                return success("转出 · 对方已收款",value,name,time(text,"转账时间"));
+            if(direction==WechatTransfer.PENDING)
+                return success("转出 · 待对方收款",value,name,time(text,"转账时间"));
+            return fail(direction==WechatTransfer.CONFLICT?"O3-冲突":"O3-方向","无法确认收支方向","请核对收款状态，显示完整的微信账单详情。");
+        }
+        if(plus)return uncertain();
         return success("付款成功 · 金额待核对",value,"","微信付款结果");
     }
 }

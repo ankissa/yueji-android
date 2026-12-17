@@ -199,15 +199,24 @@ final class PaymentView {
                 if(compact.endsWith("交易成功") && !compact.equals("交易成功"))fields.append("交易成功\n");
                 if(compact.endsWith("支付成功") && !compact.equals("支付成功"))fields.append("支付成功\n");
             }
-            if(wx && compact.matches("转账[-—]?转给.+"))payee=name(compact.replaceFirst("^转账[-—]?转给",""));
+            if(wx && compact.matches("转账[-—]?转给.+")){
+                payee=name(compact.replaceFirst("^转账[-—]?转给",""));
+                fields.append("转账转给\n");
+            }
+            if(wx && compact.matches("转账[-—]?来自.+"))fields.append("转账来自\n");
+            if(wx && compact.matches("(?:当前状态:?)?(?:(?:你|我|您|本人)已收款(?:[,，]?资金已存入零钱)?|已存入零钱|资金已存入零钱|收款成功|已收钱)")){
+                fields.append(compact).append('\n');
+                continue;
+            }
+            if(wx && compact.matches("待收款|待接收|待你收款|请确认收款|未收款|处理中"))fields.append("待收款\n");
             if(wx && payee.isEmpty() && compact.endsWith("已收款") && compact.length()>3 &&
-               !compact.matches(".*(?:你|我|本人)已收款"))payee=name(compact.substring(0,compact.length()-3));
+               !compact.startsWith("当前状态") && !compact.matches(".*(?:你|我|您|本人)已收款"))payee=name(compact.substring(0,compact.length()-3));
             if(compact.matches("[+-](?:¥?"+NUMBER+"元?)?") && billName.isEmpty())billName=previous;
             previous=items++<10 && !wx?name(line):"";
             if(FIELD.matcher(compact).matches()){
                 fields.append(compact).append('\n');
             }else if(compact.endsWith("已收款")){
-                fields.append(compact.matches("(?:你|我|本人)已收款")?"本人收款":"已收款").append('\n');
+                fields.append("已收款\n");
             }else{
                 Matcher packet=PACKET.matcher(compact);
                 while(packet.find())fields.append(packet.group()).append('\n');
@@ -233,21 +242,24 @@ final class PaymentView {
             if(c.packet && b.outgoing())coverY=Math.max(coverY,b.bottom);
             if(!c.label || c.packet || !(c.sent||c.receipt||c.pending||c.reversed))continue;
             if(c.parts<2 && !c.described){unknown=true;continue;}
-            if(c.receipt || b.incoming()){received=true;continue;}
+            if(b.incoming()){received=true;continue;}
             if(!b.outgoing()){unknown=true;continue;}
             count++;
             if(b.bottom>y){latest=c;y=b.bottom;}
         }
         if(coverY>y)return fail("红包封面不含金额","最近的是红包，请打开红包详情后再试。");
         if(latest!=null && !unknown){
-            if(latest.reversed)return fail("转账已退回或失效","请核对交易状态，本次不显示支出。");
+            if(latest.reversed)return fail("转账已退回或失效","请核对交易状态，本次不显示收支。");
             if(latest.amounts.size()!=1 || latest.amounts.contains(0L))
                 return fail("转账金额不明确","请打开转账详情后再触发。");
-            String hint=count>1?"多张转出卡片，取最下方可见的一张。":"仅核对当前可见卡片。";
-            return new ProbeResult(latest.sent?"转出 · 已被接收":"转出 · 待对方收款","微信聊天",
+            WechatTransfer direction=WechatTransfer.rightCard(latest.sent,latest.receipt,latest.pending);
+            if(direction==WechatTransfer.UNKNOWN)return fail("转账状态冲突","请打开对应转账详情。");
+            String hint=count>1?"多张转账卡片，取最下方可见的右侧卡片。":"仅核对当前可见卡片。";
+            String status=direction==WechatTransfer.RECEIVED?RECEIVED:latest.sent?"转出 · 已被接收":"转出 · 待对方收款";
+            return new ProbeResult(status,"微信聊天",
                 hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title);
         }
-        if(unknown || received || transferLabel)return fail("未确认发出的转账",
+        if(unknown || received || transferLabel)return fail("未确认转账方向",
             "无法确定卡片方向或只读到收款回执。请打开对应转账详情。");
         if(cover && !packetTitle)return fail("红包封面不含金额","请点开红包，在红包详情页再次触发。");
         return null;
@@ -285,25 +297,33 @@ final class PaymentView {
             boolean transfer=wx && f.contains("转账时间");
             boolean bill=wx?f.contains("当前状态"):f.contains("账单详情") && f.contains("支付时间");
             if(transfer || bill){
-                if(f.contains("已退回") || f.contains("本人收款"))return fail("交易状态需核对","没有确认有效支出。");
-                boolean pending=f.contains("待对方收款");
-                boolean success=transfer ? (f.contains("对方已收钱") || f.contains("对方已收款") ||
-                    f.contains("已收款") && !payee.isEmpty()) : f.contains("交易成功") || f.contains("支付成功");
-                if(!success && !pending)return fail("交易状态不明确","请显示交易状态后再试。");
+                if(f.contains("已退回"))return fail("交易状态需核对","没有确认有效交易。");
+                if(!transfer && !f.contains("交易成功") && !f.contains("支付成功"))
+                    return fail("交易状态不明确","请显示交易状态后再试。");
                 String when=time(f,transfer?"转账时间":"支付时间|付款时间|交易时间");
                 if(when.isEmpty())return fail("交易时间不明确","请完整显示交易时间。");
                 if(ali!=null)return ali.bill(billName,when);
                 String head=f.split("当前状态|转账时间|收款时间|支付时间|付款时间|交易时间|交易成功|支付成功",2)[0];
                 long value=0;
+                String sign="";
                 for(String line:head.split("\\n")){
                     Matcher price=AMT.matcher(line);
                     if(!price.matches())continue;
-                    if(value!=0 || price.group(1).equals("+") || (price.group(1).isEmpty() && !transfer))
-                        return fail(AMOUNT,"请确认当前页只包含一笔支出。");
+                    sign=price.group(1);
+                    if(value!=0 || (!transfer && !sign.equals("-")))
+                        return fail(AMOUNT,"请确认当前页只包含一笔交易。");
                     value=cents(price.group(2));
                 }
                 if(value==0)return fail(AMOUNT,"请显示页面上方的交易金额。");
-                return new ProbeResult(transfer?(pending?"转出 · 待对方收款":"转出 · 对方已收款"):"账单 · 支出",
+                WechatTransfer direction=WechatTransfer.detail(f,sign,!payee.isEmpty() && f.contains("已收款"));
+                if(transfer && direction==WechatTransfer.RECEIVED){
+                    String collected=time(f,"收款时间");
+                    return new ProbeResult(RECEIVED,bill?"微信账单详情":"微信转账详情",
+                        (collected.isEmpty()?"收款时间未识别":"收款时间   "+collected)+"\n仅供核对，不写账本。",value,"");
+                }
+                if(transfer && direction!=WechatTransfer.SENT && direction!=WechatTransfer.PENDING)
+                    return fail("转账方向需核对","请显示金额符号和收款状态。");
+                return new ProbeResult(transfer?(direction==WechatTransfer.PENDING?"转出 · 待对方收款":"转出 · 对方已收款"):"账单 · 支出",
                     transfer && !bill?"微信转账详情":(wx?"微信":"支付宝")+"账单详情",
                     (transfer?"转账时间   ":"支付时间   ")+when+"\n仅供核对，不写账本。",value,transfer?payee:billName);
             }

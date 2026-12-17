@@ -19,7 +19,7 @@ try {
     $dir = 'out/quicktest/' + [Guid]::NewGuid().ToString('N')
     New-Item -Type Directory -Path "$dir/classes","$dir/dex","$dir/generated","$dir/tests" | Out-Null
     $payment = 'app/src/main/java/io/github/ankissa/yueji/Payment.java'
-    Invoke-ProbeStep "$Jdk/bin/javac.exe" @('--release','8','-encoding','UTF-8','-d',"$dir/tests",$payment,'quicktest/src/ProbeResult.java','quicktest/src/PaymentView.java','quicktest/src/WechatOcr.java','quicktest/tests/ProbeTest.java')
+    Invoke-ProbeStep "$Jdk/bin/javac.exe" @('--release','8','-encoding','UTF-8','-d',"$dir/tests",$payment,'quicktest/src/ProbeResult.java','quicktest/src/PaymentView.java','quicktest/src/WechatTransfer.java','quicktest/src/WechatOcr.java','quicktest/tests/ProbeTest.java')
     Invoke-ProbeStep "$Jdk/bin/java.exe" @('-ea','-cp',"$dir/tests",'io.github.ankissa.yueji.ProbeTest')
     New-Item -ItemType Directory -Path 'out/ocr',"$dir/ocr/assets/tessdata" -Force | Out-Null
     Get-ProbeArtifact tess.aar 'https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar' 'BCE5D6413A1A5AE3D7240033FBBC851BA3217D0A08D9769400E17A077F42CB2A'
@@ -53,12 +53,12 @@ try {
         [IO.File]::WriteAllText((Join-Path $PWD $pass),[Guid]::NewGuid().ToString('N'))
         Invoke-ProbeStep "$Jdk/bin/keytool.exe" @('-genkeypair','-alias','probe','-keystore',$key,'-storepass:file',$pass,'-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Yueji QuickTest Only')
     }
-    $apk = 'out/Yueji-QuickTest-0.3.0.apk'
+    $apk = 'out/Yueji-QuickTest-0.3.1.apk'
     Invoke-ProbeStep "$Jdk/bin/java.exe" @('-jar',"$bt/lib/apksigner.jar",'sign','--ks',$key,'--ks-key-alias','probe','--ks-pass',"file:$pass",'--v4-signing-enabled','false','--out',$apk,"$dir/aligned.apk")
     Invoke-ProbeStep "$Jdk/bin/java.exe" @('-jar',"$bt/lib/apksigner.jar",'verify','--verbose','--print-certs',$apk)
     Invoke-ProbeStep "$bt/zipalign.exe" @('-c','-P','16','4',$apk)
     $manifest = (& "$bt/aapt2.exe" dump badging $apk) -join [Environment]::NewLine
-    if ($LASTEXITCODE -ne 0 -or !$manifest.Contains("package: name='io.github.ankissa.yueji.quicktest' versionCode='4' versionName='0.3.0'") -or $manifest.Contains('uses-permission:')) {
+    if ($LASTEXITCODE -ne 0 -or !$manifest.Contains("package: name='io.github.ankissa.yueji.quicktest' versionCode='5' versionName='0.3.1'") -or $manifest.Contains('uses-permission:')) {
         throw 'Unexpected QuickTest package, version or permissions'
     }
     Get-FileHash -LiteralPath $apk -Algorithm SHA256
