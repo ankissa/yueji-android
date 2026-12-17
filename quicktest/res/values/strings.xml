@@ -1,5 +1,5 @@
 <resources>
-    <string name="description">触发测试时读取微信、支付宝付款结果或模拟页。另行开启后，可识别当前聊天中的转账卡片、红包及交易详情。无障碍权限可接触可见文字。不截图、不记账、不联网。</string>
+    <string name="description">主动触发时读取付款结果、交易详情或模拟页。另行开启微信 OCR 后，使用双指上滑、无障碍按钮或控制中心可单次截取微信窗口（Android 11–13 为屏幕），可能包含聊天内容。仅本机识别，不保存图片、不记账、不联网。</string>
     <style name="ProbeTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F3F6F2</item>
         <item name="android:colorAccent">#106957</item>

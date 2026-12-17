@@ -19,6 +19,53 @@ public final class ProbeTest {
     static void card(PaymentView view,PaymentView.Box box,String... parts){
         for(String part:parts)view.accept(part,box,box,false);
     }
+    static void paint(int[] pixels,int left,int top,int right,int bottom,int color){
+        for(int y=top;y<bottom;y++)java.util.Arrays.fill(pixels,y*400+left,y*400+right,color);
+    }
+    // Synthetic layouts. Stub only the OCR engine, keeping region selection and parsing intact.
+    static ProbeResult scan(int[] pixels,String... replies){
+        int[] i={0};
+        java.util.List<byte[]> crops=new java.util.ArrayList<>();
+        WechatOcr ocr=new WechatOcr(pixels,400,880,(data,width,height,mode,numeric)->{
+            crops.add(data);
+            if(data.length!=width*height || i[0]>=replies.length)throw new AssertionError("unexpected crop");
+            return replies[i[0]++];
+        });
+        ProbeResult result=ocr.run();
+        check(i[0]==replies.length,"expected crop count");
+        for(byte[] crop:crops)check(java.util.Arrays.equals(crop,new byte[crop.length]),"crop erased");
+        return result;
+    }
+    static void ocr(){
+        int[] pixels=new int[400*880];
+        int dark=0xff181818,orange=0xffaa7738;
+        java.util.Arrays.fill(pixels,dark);
+        check(scan(pixels).cents==0,"empty frame");
+        paint(pixels,120,300,280,330,0xffffffff);
+        String sent="测试甲已收款\n转账时间 2025年1月2日 12:34:56\n收款时间 2025年1月2日 12:35:00";
+        ProbeResult transfer=scan(pixels,sent,"￥12.30");
+        check(transfer.cents==1230 && transfer.merchant.equals("测试甲") &&
+            transfer.detail.contains("12:34:56") && !transfer.detail.contains("12:35:00"),"transfer OCR");
+        check(scan(pixels,"转账-转给测试乙\n当前状态 对方已收钱","−1,200.50").cents==120050,"debit bill");
+        check(scan(pixels,"我已收款\n转账时间").cents==0,"received transfer");
+        check(scan(pixels,sent+"\n已退回").cents==0,"returned transfer");
+        check(scan(pixels,"验证码\n支付成功").cents==0,"sensitive content");
+        for(String invalid:new String[]{"1230","1.00\n2.00","+1.00","0.00","1,22.00","1.001"})
+            check(scan(pixels,sent,invalid).cents==0,"ambiguous price");
+        paint(pixels,0,0,400,120,0xffdf5342);
+        check(scan(pixels,"1个红包共2.30元\n2.30元").cents==230,"packet total only");
+        check(scan(pixels,"2个红包共2.30元").cents==0,"group packet");
+        java.util.Arrays.fill(pixels,dark);
+        paint(pixels,64,600,312,698,orange);
+        check(scan(pixels).cents==0,"left receipt only");
+        paint(pixels,84,380,336,478,orange);
+        check(scan(pixels,"转账","已被接收","¥8.88").cents==888,"right card with left receipt");
+        check(scan(pixels,"转账","待对方收款","¥2.34").cents==234,"sent pending");
+        check(scan(pixels,"转账","已收款").cents==0,"receipt text on right");
+        check(scan(pixels,"转账","已退回").cents==0,"returned card");
+        paint(pixels,84,180,336,278,orange);
+        check(scan(pixels,"微信红包","已被领完").cents==0,"never reuse older card for packet");
+    }
     static void transactions(){
         String wx="微信支付",ali="支付宝";
         String time="2025年3月2日 09:05:08", collected="2025年3月2日 09:06:20";
@@ -133,6 +180,7 @@ public final class ProbeTest {
     public static void main(String[] args){
         headerAmounts();
         transactions();
+        ocr();
         check(ProbeResult.plausibleStart("返回\n微信支付\n"),"wallet toolbar");
         check(ProbeResult.plausibleStart("月记模拟付款页\n支付成功\n¥16.80"),"sample header");
         check(!ProbeResult.plausibleStart("微信\n聊天记录"),"skip non-receipt text");

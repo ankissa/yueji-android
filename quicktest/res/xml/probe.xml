@@ -4,4 +4,4 @@
     android:accessibilityFlags="flagRequestAccessibilityButton"
     android:notificationTimeout="100" android:canRetrieveWindowContent="true"
     android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,io.github.ankissa.yueji.quicktest"
-    android:description="@string/description"/>
+    android:canTakeScreenshot="true" android:description="@string/description"/>

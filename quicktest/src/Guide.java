@@ -19,14 +19,38 @@ public final class Guide extends Activity {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         LinearLayout page=page(this);
-        text(page,"月记    /    02     快捷测试",14,GREEN,true,6);
+        text(page,"月记    /    03     快捷测试",14,GREEN,true,6);
         text(page,"试读单笔交易",27,INK,true,4);
         note(page,"只显示本次结果，不写账本。建议先用模拟页。");
-        LinearLayout extra=card(page);
-        heading(extra,"扩展识别");
-        note(extra,"微信聊天里的转账卡片、转账与红包详情，以及微信和支付宝的单笔账单。红包请先点开详情。");
-        note(extra,"仅在触发时检查当前可见文字和位置，可能接触聊天内容。跳过输入框，不保存原文。");
         SharedPreferences prefs=getSharedPreferences("test",MODE_PRIVATE);
+        LinearLayout ocr=card(page);
+        heading(ocr,"微信 · 本机 OCR");
+        note(ocr,"打开微信转账、红包或单笔账单详情，也可停在有转账卡片的聊天页。从底部双指上滑或点控制中心「月记识别」。");
+        String disclosure=Build.VERSION.SDK_INT>=34?"每次触发截取一次当前微信窗口，可能包含聊天和交易信息。":
+            "每次触发截取一次当前屏幕，可能包含聊天、通知及其他应用的浮窗。请全屏使用。";
+        Switch capture=new Switch(this);
+        capture.setText("允许微信单次截屏识别");
+        capture.setTextSize(16);capture.setTextColor(GREEN);
+        capture.setMinimumHeight(dp(this,48));
+        capture.setEnabled(Build.VERSION.SDK_INT>=30);
+        capture.setChecked(capture.isEnabled() && prefs.getBoolean("wxOcr",false));
+        capture.setOnClickListener(v->{
+            if(!capture.isChecked()){prefs.edit().putBoolean("wxOcr",false).apply();return;}
+            capture.setChecked(false);
+            new AlertDialog.Builder(this).setTitle("启用微信本机 OCR？")
+                .setMessage(disclosure+"仅在微信前台主动触发。请避开密码、验证码及付款码。图片只在内存中处理，不存相册，不上传。可随时关闭。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("同意并开启",(d,i)->{
+                    prefs.edit().putBoolean("wxOcr",true).apply();
+                    capture.setChecked(true);
+                }).show();
+        });
+        append(ocr,capture,6);
+        note(ocr,capture.isEnabled()?disclosure+"本机处理，不保存图片。黄色图标不触发截屏。":"本机系统低于 Android 11，仅支持文字识别。");
+        LinearLayout extra=card(page);
+        heading(extra,"扩展识别 · 无障碍文字");
+        note(extra,"支付宝账单请保持此项开启。微信开启 OCR 后优先单次截屏，两项设置相互独立。");
+        note(extra,"仅在触发时检查当前可见文字和位置，可能接触聊天内容。跳过输入框，不保存原文。");
         Switch toggle=new Switch(this);
         toggle.setText("允许扩展识别");
         toggle.setTextColor(GREEN);
@@ -43,7 +67,7 @@ public final class Guide extends Activity {
         button(feedback,"复制诊断",false,()->{
             String report=ProbeService.report();
             if(report.isEmpty()){ProbeService.toast(this,"还没有可复制的诊断");return;}
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.2.1\n"+report));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.3.0\n"+report));
             ProbeService.toast(this,"已复制诊断");
         });
         button(feedback,"清空诊断",false,()->{ProbeService.forget();update();});
@@ -72,7 +96,7 @@ public final class Guide extends Activity {
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
         note(page,"识别结果仅在本机短暂显示。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.2.1    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        text(page,"QuickTest   0.3.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}
@@ -98,7 +122,7 @@ public final class Guide extends Activity {
     }
     private void authorize(){
         new AlertDialog.Builder(this).setTitle("允许读取付款页？")
-            .setMessage("无障碍服务具备读取屏幕的能力。仅在触发后读取微信、支付宝或模拟页。启用扩展识别后可能接触聊天文字和交易详情。不会截图、点击付款、保存原文或联网。可随时在系统中关闭。")
+            .setMessage("无障碍服务具备读取屏幕和截屏的能力。只在主动触发后识别微信、支付宝或模拟页。微信截屏需另行开启，可能包含聊天及交易内容。不操作付款、不保存图片或原文、不联网。可随时在系统中关闭。")
             .setNegativeButton("取消",null)
             .setPositiveButton("前往设置",(d,i)->{
                 try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}

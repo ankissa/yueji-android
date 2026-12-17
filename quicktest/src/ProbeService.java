@@ -30,7 +30,9 @@ public final class ProbeService extends AccessibilityService {
     private boolean registered;
     private long armedUntil,started;
     private String via;
-    private int generation,window;
+    private volatile int generation;
+    private int window;
+    private boolean capturing;
     private ResultPanel panel;
     // Main thread only. No platform exception messages, node content, names or amounts.
     private static final java.util.ArrayDeque<String> reports=new java.util.ArrayDeque<>();
@@ -41,6 +43,7 @@ public final class ProbeService extends AccessibilityService {
     private String app,amountInfo,stop;
 
     private String summary(ProbeResult result){
+        if(capturing)return "微信 OCR "+("OCR-OK".equals(stop)?"OK":stop);
         String code=result.cents>0?"OK":!stop.isEmpty()?stop:
             ProbeResult.EMPTY.equals(result.status)?(visited==1?"E1":visible==0?"E2":"E3"):
             ProbeResult.LOST.equals(result.status)?"W0":ProbeResult.AMOUNT.equals(result.status)?"A0":
@@ -102,7 +105,8 @@ public final class ProbeService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {} // No passive collection.
     @Override public void onInterrupt(){clear();}
     @Override public boolean onUnbind(Intent i){disconnect();return super.onUnbind(i);}
-    @Override public void onDestroy(){disconnect();worker.shutdownNow();super.onDestroy();}
+    // Let any cancelled buffer-cleanup job drain even when the service is disconnected.
+    @Override public void onDestroy(){disconnect();worker.shutdown();super.onDestroy();}
     private void disconnect(){
         if(live==this)live=null;
         arm(false);
@@ -113,6 +117,7 @@ public final class ProbeService extends AccessibilityService {
     }
     private void clear() {
         generation++;
+        capturing=false;
         main.removeCallbacksAndMessages(null);
         extra(false);
         if(panel!=null){panel.close();panel=null;}
@@ -134,6 +139,7 @@ public final class ProbeService extends AccessibilityService {
         s.start(via);
     }
     private void start(String via) {
+        if(capturing){toast(this,"微信识别中，请稍候");return;}
         clear();
         this.via=via;
         started=SystemClock.elapsedRealtime();
@@ -171,6 +177,13 @@ public final class ProbeService extends AccessibilityService {
                     if(attempts>1 && Build.VERSION.SDK_INT<33 && !root.refresh()){
                         show(ProbeResult.lost());return;
                     }
+                    if(Build.VERSION.SDK_INT>=30 && Payment.WX.contentEquals(String.valueOf(root.getPackageName())) &&
+                        ("无障碍快捷方式".equals(via) || "控制中心".equals(via)) &&
+                        getSharedPreferences("test",MODE_PRIVATE).getBoolean("wxOcr",false)){
+                        if(root.isPassword() || window<0){show(ProbeResult.unsafe(channel));return;}
+                        captureWechat();
+                        return;
+                    }
                     boolean expanded=getSharedPreferences("test",MODE_PRIVATE).getBoolean("extended",false);
                     PaymentView page=new PaymentView(channel,expanded);
                     Rect frame=new Rect();
@@ -193,6 +206,40 @@ public final class ProbeService extends AccessibilityService {
         } finally {if(root!=null)root.recycle();}
         if(elapsed()>=2000)show(ProbeResult.lost());
         else main.postDelayed(this::attempt,window<0?150:350);
+    }
+    private boolean sameWechatWindow(){
+        if(live!=this || locked(this) || !getSharedPreferences("test",MODE_PRIVATE).getBoolean("wxOcr",false))return false;
+        AccessibilityNodeInfo root=null;
+        try{
+            fresh();
+            root=getRootInActiveWindow();
+            return root!=null && !root.isPassword() && root.getWindowId()==window &&
+                Payment.WX.contentEquals(String.valueOf(root.getPackageName()));
+        }catch(RuntimeException e){return false;}
+        finally{if(root!=null)root.recycle();}
+    }
+    private void captureWechat(){
+        int token=generation;
+        capturing=true;
+        if(!sameWechatWindow()){stop="W0";show(ProbeResult.lost());return;}
+        main.postDelayed(()->{
+            if(token==generation && capturing){
+                generation++;
+                stop="O9";
+                show(ProbeResult.failure("识别超时","微信 · 本机 OCR","未能及时完成，本次结果已丢弃。"));
+            }
+        },15000);
+        WechatCapture.request(this,window,worker,()->token==generation,new WechatCapture.Callback(){
+            @Override public boolean current(){
+                return token==generation && capturing && sameWechatWindow();
+            }
+            @Override public void done(String code,ProbeResult value){
+                if(token!=generation || !capturing)return;
+                boolean valid=current();
+                stop=valid?code:"W0";
+                show(valid?value:ProbeResult.lost());
+            }
+        });
     }
     private boolean collect(AccessibilityNodeInfo node,PaymentView page,int depth,
                             Rect frame,PaymentView.Box bubble) {
@@ -272,6 +319,7 @@ public final class ProbeService extends AccessibilityService {
     private void show(ProbeResult result) {
         if(locked(this) || live!=this){clear();return;}
         String diagnostic=summary(result);
+        capturing=false;
         if(reports.size()>=5)reports.removeFirst();
         reports.addLast(diagnostic);
         extra(false);
