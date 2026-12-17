@@ -1,0 +1,225 @@
+package io.github.ankissa.yueji;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.regex.*;
+import static io.github.ankissa.yueji.ProbeResult.*;
+
+/** One foreground snapshot. Keep only transaction cues, never a transcript or a cross-page cache. */
+final class PaymentView {
+    private static final String NUMBER="(?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})\\.\\d{2}";
+    private static final Pattern PRICE=Pattern.compile("¥\\s*("+NUMBER+")(?![\\d.])|(?<![\\d.])("+NUMBER+")\\s*元");
+    private static final Pattern AMT=Pattern.compile("([+-]?)\\s*¥?\\s*("+NUMBER+")\\s*元?");
+    private static final Pattern PACKET=Pattern.compile("(\\d+)个红包,?共¥?("+NUMBER+")元");
+    private static final Pattern FIELD=Pattern.compile(
+        "[+-]?¥?"+NUMBER+"元?|[-+¥]|\\d+个红包,?|共(?:¥?"+NUMBER+"元)?|元|账单详情|当前状态|转账说明|微信转账|"+
+        "交易成功|支付成功|对方已收钱|对方已收款|已收款|待对方收款|转账时间|收款时间|支付时间|付款时间|交易时间|"+
+        "\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{1,2}:\\d{2}:\\d{2}");
+    private static final Pattern DATE=Pattern.compile("(\\d{4})[年/-](\\d{1,2})[月/-](\\d{1,2})日?\\s*(\\d{1,2}):(\\d{2}):(\\d{2})");
+    private static final Pattern BLOCKED=Pattern.compile("密码|验证码|动态码|校验码|付款码|安全码");
+    private static final Pattern REVERSED=Pattern.compile("已退[还回款]|已被退|已过期|已撤销|交易关闭|交易失败|退款成功|已取消|退回中");
+    private final String channel;
+    final boolean extended;
+    private final boolean wx;
+    private final StringBuilder receipt=new StringBuilder();
+    private boolean receiptPossible=true, seen, blocked, editable;
+    private final Map<Box,Card> cards=new LinkedHashMap<>();
+    private final StringBuilder fields=new StringBuilder();
+    private String title="",payee="",billName="",previous="";
+    private boolean cover,transferLabel,chatControl,packetTitle;
+    private int items;
+
+    PaymentView(String channel,boolean enabled) {
+        this.channel=channel;
+        wx="微信支付".equals(channel);
+        extended=enabled && (wx || "支付宝".equals(channel));
+    }
+    boolean seen(){return seen;}
+    boolean finished(){return blocked || (!extended && !receiptPossible);}
+    void input(){editable=true;}
+
+    // Use relative window coordinates; a card's text can be left of centre even on the right.
+    static final class Box {
+        final int left,top,right,bottom;
+        Box(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}
+        boolean bubble(){
+            return right-left>=330 && right-left<=835 && bottom-top>=38 && bottom-top<=270 &&
+                   top>=0 && bottom<=1000;
+        }
+        boolean outgoing(){return left>=120 && left+right>1015 && right>=730;}
+        boolean incoming(){return right<=880 && left+right<985 && left<=260;}
+    }
+    private static final class Card {
+        final Set<Long> amounts=new HashSet<>();
+        boolean label,sent,receipt,pending,reversed,packet,described;
+        int parts;
+        void add(String s,boolean description) {
+            boolean match=false;
+            if(s.matches("(?:微信)?转账") || s.matches(".*(?:^|[ ,，\\n])(?:微信)?转账(?:[ ,，\\n:]|$).*") ||
+               s.startsWith("微信转账") || s.endsWith("微信转账")){label=true;match=true;}
+            if(s.contains("已被接收") || s.contains("对方已收钱") || s.contains("对方已收款")){sent=true;match=true;}
+            else if(s.contains("已收款") || s.contains("已接收")){receipt=true;match=true;}
+            if(s.contains("待对方收款") || s.contains("等待对方确认收款") || s.contains("转账给") ||
+                s.contains("待收款") || s.contains("待对方接收")){pending=true;match=true;}
+            if(REVERSED.matcher(s).find()){reversed=true;match=true;}
+            if(s.contains("微信红包"))packet=true;
+            Matcher m=PRICE.matcher(s);
+            while(m.find()){
+                amounts.add(cents(m.group(1)!=null?m.group(1):m.group(2)));match=true;
+            }
+            if(s.matches(NUMBER)){
+                amounts.add(cents(s));match=true;
+            }
+            if(match){parts++;described|=description;}
+        }
+    }
+    private static long cents(String s) {
+        return new BigDecimal(s.replace(",","")).movePointRight(2).longValueExact();
+    }
+    private static String name(String s){
+        s=s.trim();
+        if(s.isEmpty() || s.length()>32 || s.matches("返回|更多|关闭|完成|微信支付|支付宝|微信|账单详情|交易成功|图片|头像|对方|我|你|自己") ||
+            Payment.has(s,"[<>¥*\\r\\n]|\\d{4}|\\d:\\d|卡号|单号|账户|尾号|银行|头像|密码|验证码|金额|手机号"))return "";
+        return s;
+    }
+
+    void accept(String raw,Box pos,Box bubble,boolean description) {
+        if(finished() || raw==null || raw.trim().isEmpty())return;
+        seen=true;
+        if(raw.length()>1200){blocked=true;return;}
+        String s=Payment.normalize(raw).replace('−','-').replace('－','-').replace('＋','+');
+        if(BLOCKED.matcher(s).find()){blocked=true;return;}
+        if(receiptPossible){
+            if(receipt.length()+s.length()>1799){blocked=true;return;}
+            if(plausibleStart(receipt.toString()+s+"\n"))receipt.append(s).append('\n');
+            else receiptPossible=false;
+        }
+        if(!extended)return;
+        if(wx){
+            if(pos!=null && pos.top<130 && pos.top>=0 && Math.abs(pos.left+pos.right-1000)<150 &&
+               pos.bottom<=160 && title.isEmpty())title=name(s);
+            if(s.contains("微信红包"))cover=true;
+            if(s.endsWith("的红包") && !s.contains("领取了"))packetTitle=true;
+            if(s.matches("微信转账|转账") || s.contains("已被接收"))transferLabel=true;
+            if(s.matches("按住.*说话|可按住转文字|切换到键盘|切换到按住说话|聊天信息|发送语音"))chatControl=true;
+            if(bubble!=null)cards.computeIfAbsent(bubble,b->new Card()).add(s.replace('\n',' '),description);
+        }
+        // Discard free text. Keep an allowlist of detail fields and the name preceding a signed amount.
+        for(String line:s.split("\\n")){
+            line=line.trim();
+            if(line.isEmpty())continue;
+            String compact=line.replaceAll("\\s+","");
+            if(wx && compact.matches("转账[-—]?转给.+"))payee=name(compact.replaceFirst("^转账[-—]?转给",""));
+            if(wx && payee.isEmpty() && compact.endsWith("已收款") && compact.length()>3 &&
+               !compact.matches(".*(?:你|我|本人)已收款"))payee=name(compact.substring(0,compact.length()-3));
+            if(compact.matches("[+-](?:¥?"+NUMBER+"元?)?") && billName.isEmpty())billName=previous;
+            previous=items++<10 && !wx?name(line):"";
+            if(FIELD.matcher(compact).matches()){
+                fields.append(compact).append('\n');
+            }else if(compact.endsWith("已收款")){
+                fields.append(compact.matches("(?:你|我|本人)已收款")?"本人收款":"已收款").append('\n');
+            }else{
+                Matcher packet=PACKET.matcher(compact);
+                while(packet.find())fields.append(packet.group()).append('\n');
+                if(REVERSED.matcher(compact).find())fields.append("已退回\n");
+                Matcher date=DATE.matcher(line);
+                if(date.find()){
+                    String label=line.substring(0,date.start()).replaceAll("[ :]+","");
+                    if(label.matches("转账时间|收款时间|支付时间|付款时间|交易时间"))fields.append(label).append('\n');
+                    fields.append(date.group()).append('\n');
+                }else if(compact.matches("当前状态:?(对方已收钱|对方已收款|支付成功|交易成功|待对方收款)")){
+                    fields.append("当前状态\n").append(compact.substring(4).replace(":","")).append('\n');
+                }
+            }
+        }
+    }
+    private ProbeResult chat(){
+        Card latest=null;
+        int y=-1,count=0,coverY=-1;
+        boolean unknown=false,received=false;
+        for(Map.Entry<Box,Card> entry:cards.entrySet()){
+            Box b=entry.getKey();
+            Card c=entry.getValue();
+            if(c.packet && b.outgoing())coverY=Math.max(coverY,b.bottom);
+            if(!c.label || c.packet || !(c.sent||c.receipt||c.pending||c.reversed))continue;
+            if(c.parts<2 && !c.described){unknown=true;continue;}
+            if(c.receipt || b.incoming()){received=true;continue;}
+            if(!b.outgoing()){unknown=true;continue;}
+            count++;
+            if(b.bottom>y){latest=c;y=b.bottom;}
+        }
+        if(coverY>y)return fail("红包封面不含金额","最近的是红包，请打开红包详情后再试。");
+        if(latest!=null && !unknown){
+            if(latest.reversed)return fail("转账已退回或失效","请核对交易状态，本次不显示支出。");
+            if(latest.amounts.size()!=1 || latest.amounts.contains(0L))
+                return fail("转账金额不明确","请打开转账详情后再触发。");
+            String hint=count>1?"多张转出卡片，取最下方可见的一张。":"仅核对当前可见卡片。";
+            return new ProbeResult(latest.sent?"转出 · 已被接收":"转出 · 待对方收款","微信聊天",
+                hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title);
+        }
+        if(unknown || received || transferLabel)return fail("未确认发出的转账",
+            "无法确定卡片方向或只读到收款回执。请打开对应转账详情。");
+        if(cover && !packetTitle)return fail("红包封面不含金额","请点开红包，在红包详情页再次触发。");
+        return null;
+    }
+    private ProbeResult fail(String status,String detail){return failure(status,channel,detail);}
+    private static String time(String text,String key){
+        Matcher m=Pattern.compile("(?:"+key+")\\s*:?\\s*"+DATE.pattern()).matcher(text);
+        if(!m.find())return "";
+        int[] n=new int[6];
+        for(int i=0;i<6;i++)n[i]=Integer.parseInt(m.group(i+1));
+        try{return LocalDateTime.of(n[0],n[1],n[2],n[3],n[4],n[5])
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss",Locale.ROOT));}
+        catch(java.time.DateTimeException e){return "";}
+    }
+    ProbeResult result(){
+        if(blocked)return unsafe(channel);
+        if(!seen)return ProbeResult.parse(channel,"");
+        if(extended){
+            String f=fields.toString().replace("¥\n","¥").replaceAll("([+-])\\n(?=[¥\\d])","$1");
+            if(wx){
+                ProbeResult chat=chat();
+                if(chat!=null && (editable || chatControl || !f.contains("转账时间")))return chat;
+                if(editable || chatControl)return fail("未找到可读的转账卡片","请完整显示自己发出的卡片，或点进转账详情再试。");
+                Matcher red=PACKET.matcher(f.replaceAll("(个红包,?)\\n共","$1共").replace("共\n","共").replace("\n元","元"));
+                if(red.find()){
+                    if(!red.group(1).equals("1") || f.contains("已退回"))
+                        return fail("红包状态需核对","多人红包总额或退款金额不能直接作为个人收支。");
+                    long amount=cents(red.group(2));
+                    if(amount<=0 || red.find())return fail(AMOUNT,"请核对红包详情。");
+                    return new ProbeResult("红包总额 · 方向待核对","微信红包",
+                        "仅取一个红包的总额，不累加领取明细。请确认收发方向。",amount,"");
+                }
+            }
+            if(editable)return unsafe(channel);
+            boolean transfer=wx && f.contains("转账时间");
+            boolean bill=wx?f.contains("当前状态"):f.contains("账单详情") && f.contains("支付时间");
+            if(transfer || bill){
+                if(f.contains("已退回") || f.contains("本人收款"))return fail("交易状态需核对","没有确认有效支出。");
+                boolean pending=f.contains("待对方收款");
+                boolean success=transfer ? (f.contains("对方已收钱") || f.contains("对方已收款") ||
+                    f.contains("已收款") && !payee.isEmpty()) : f.contains("交易成功") || f.contains("支付成功");
+                if(!success && !pending)return fail("交易状态不明确","请显示交易状态后再试。");
+                String when=time(f,transfer?"转账时间":"支付时间|付款时间|交易时间");
+                if(when.isEmpty())return fail("交易时间不明确","请完整显示交易时间。");
+                String head=f.split("当前状态|转账时间|收款时间|支付时间|付款时间|交易时间|交易成功|支付成功",2)[0];
+                long value=0;
+                for(String line:head.split("\\n")){
+                    Matcher price=AMT.matcher(line);
+                    if(!price.matches())continue;
+                    if(value!=0 || price.group(1).equals("+") || (price.group(1).isEmpty() && !transfer))
+                        return fail(AMOUNT,"请确认当前页只包含一笔支出。");
+                    value=cents(price.group(2));
+                }
+                if(value==0)return fail(AMOUNT,"请显示页面上方的交易金额。");
+                return new ProbeResult(transfer?(pending?"转出 · 待对方收款":"转出 · 对方已收款"):"账单 · 支出",
+                    transfer && !bill?"微信转账详情":(wx?"微信":"支付宝")+"账单详情",
+                    (transfer?"转账时间   ":"支付时间   ")+when+"\n仅供核对，不写账本。",value,transfer?payee:billName);
+            }
+        }
+        if(!receiptPossible || editable)return fail(WRONG,extended?"未匹配单笔交易。请显示完整卡片、状态或账单上半页。":"如需读取详情或转账卡片，请在绿色测试图标中开启扩展识别。");
+        return ProbeResult.parse(channel,receipt.toString());
+    }
+}

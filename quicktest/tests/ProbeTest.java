@@ -10,7 +10,95 @@ public final class ProbeTest {
         ProbeResult r=ProbeResult.parse("微信支付",text);
         check(r.status.equals(status) && r.cents==0 && r.merchant.isEmpty(),status+" got "+r.status);
     }
+    // Synthetic values only; test both individual accessibility nodes and grouped labels.
+    static ProbeResult page(String channel,boolean enabled,String labels){
+        PaymentView view=new PaymentView(channel,enabled);
+        for(String line:labels.split("\\|"))view.accept(line,null,null,false);
+        return view.result();
+    }
+    static void card(PaymentView view,PaymentView.Box box,String... parts){
+        for(String part:parts)view.accept(part,box,box,false);
+    }
+    static void transactions(){
+        String wx="微信支付",ali="支付宝";
+        String time="2025年3月2日 09:05:08", collected="2025年3月2日 09:06:20";
+        PaymentView.Box right=new PaymentView.Box(215,510,835,620);
+        PaymentView.Box left=new PaymentView.Box(160,740,780,850);
+        PaymentView.Box top=new PaymentView.Box(212,220,832,330);
+        check(right.bubble() && right.outgoing() && left.incoming(),"relative position");
+        PaymentView view=new PaymentView(wx,true);
+        view.accept("测试甲",new PaymentView.Box(430,55,570,98),null,false);
+        view.input();
+        card(view,top,"已被领完","微信红包");
+        card(view,right,"￥2.30","已被接收","转账");
+        card(view,left,"￥2.30","已收款","转账");
+        ProbeResult fromChat=view.result();
+        check(fromChat.cents==230 && fromChat.channel.equals("微信聊天") &&
+            fromChat.merchant.equals("测试甲") && fromChat.status.contains("已被接收"),"outgoing plus receipt");
+        String detail="返回|测试甲已收款|¥|2.30|转账时间|"+time+"|收款时间|"+collected+"|账单详情";
+        ProbeResult fromDetail=page(wx,true,detail);
+        check(fromDetail.cents==fromChat.cents && fromDetail.merchant.equals(fromChat.merchant) &&
+            fromDetail.channel.equals("微信转账详情"),"two views of the same transfer");
+        check(fromDetail.detail.contains("09:05:08") && !fromDetail.detail.contains("09:06:20"),"not receipt time");
+        ProbeResult red=page(wx,true,"测试的红包|祝福语|1个红包共2.30元|测试乙|08:22|2.30元");
+        check(red.cents==230 && red.channel.equals("微信红包") && red.status.contains("方向待核对"),"distinct equal envelope");
+        check(page(wx,true,"3个红包共20.00元|5.00元").cents==0,"group envelope");
+        check(page(wx,true,"1个红包共3.00元|已退回").cents==0,"refunded envelope");
+        check(page(wx,true,"已被领完|微信红包").status.contains("封面"),"no amount on cover");
+        String wxBill="关闭|转账-转给测试乙|−48.00|当前状态|对方已收钱|转账说明|微信转账|转账时间|"+time+
+            "|收款时间|"+collected+"|支付方式|测试银行卡(0000)|转账单号|0000000000000|账单服务";
+        ProbeResult w=page(wx,true,wxBill);
+        check(w.cents==4800 && w.channel.equals("微信账单详情") && w.merchant.equals("测试乙") &&
+            w.detail.contains("09:05:08") && !w.detail.contains("0000"),"separate wx bill");
+        String aliBill="账单详情|示例平台|-12.40|交易成功|查看关联记录|支付时间|2025-03-01 12:34:56|付款方式|测试卡|商品说明|午餐|领取积分";
+        ProbeResult a=page(ali,true,aliBill);
+        check(a.cents==1240 && a.merchant.equals("示例平台") && a.detail.contains("2025-03-01 12:34:56"),"alipay signed bill");
+        check(page(ali,true,aliBill.replace("-12.40","+12.40")).cents==0,"income not expense");
+        check(page(ali,true,aliBill.replace("交易成功","交易关闭")).cents==0,"closed bill");
+        check(page(wx,true,wxBill.replace("对方已收钱","已退回")).cents==0,"returned bill");
+        check(page(wx,true,detail.replace("测试甲已收款","你已收款")).cents==0,"incoming detail");
+        check(page(wx,true,detail.replace(time,"2025年2月31日 08:12:01")).cents==0,"invalid time");
+        check(page(wx,false,detail).cents==0 && page(ali,false,aliBill).cents==0,"opt-in");
+        check(page(wx,true,"微信支付|支付成功|¥8.80|商户：模拟咖啡").cents==880,"previous payment");
+        check(page(wx,false,"微信支付|支付成功|¥8.80|商户：模拟咖啡").cents==880,"default unchanged");
+        view=new PaymentView(wx,true);
+        card(view,left,"¥8.00","已收款","转账");
+        check(view.result().cents==0,"left receipt alone");
+        view=new PaymentView(wx,true);
+        card(view,right,"转账 ¥25.00 已被接收");
+        check(view.result().cents==0,"ordinary chat text");
+        view=new PaymentView(wx,true);
+        view.accept("微信转账，¥36.00，已被接收",right,right,true);
+        check(view.result().cents==3600,"grouped description");
+        view=new PaymentView(wx,true);
+        card(view,right,"¥8.00","待对方收款","转账");
+        card(view,top,"¥9.00","已被接收","转账");
+        check(view.result().cents==800 && view.result().status.contains("待对方"),"latest by y, pending");
+        card(view,right,"已退还");
+        check(view.result().cents==0,"newer refund blocks stale candidate");
+        view=new PaymentView(wx,true);
+        card(view,right,"¥8.00","¥4.50","已被接收","转账");
+        check(view.result().cents==0,"ambiguous amount");
+        view=new PaymentView(wx,true);
+        card(view,new PaymentView.Box(190,300,810,420),"¥22.00","已被接收","转账");
+        check(view.result().cents==0,"unknown side");
+        check(page(wx,true,"测试甲|¥4.20|已被接收|转账").cents==0,"no card grouping");
+        view=new PaymentView(wx,true);
+        card(view,top,"¥","12.30","已被接收","转账");
+        card(view,right,"¥","12.30","待对方收款","转账");
+        check(view.result().cents==1230 && view.result().detail.contains("多张") &&
+            view.result().status.contains("待对方"),"equal transfers stay separate");
+        view=new PaymentView(wx,true);
+        card(view,top,"¥12.30","已被接收","转账");
+        card(view,right,"已被领完","微信红包");
+        check(view.result().cents==0,"newer cover blocks older transfer");
+        check(page(wx,true,"微信红包|测试的红包|1个红包|共|2.30|元|2.30元").cents==230,"split packet");
+        check(page(ali,true,aliBill.replace("-12.40","−|¥|12.40")).cents==1240,"split sign");
+        check(page(wx,true,wxBill.replace("当前状态|对方已收钱","当前状态：对方已收款")).merchant.equals("测试乙"),"payee retained");
+        check(page(wx,true,"模拟|支付密码|¥22.00").cents==0,"password guard");
+    }
     public static void main(String[] args){
+        transactions();
         check(ProbeResult.plausibleStart("返回\n微信支付\n"),"wallet toolbar");
         check(ProbeResult.plausibleStart("月记模拟付款页\n支付成功\n¥16.80"),"sample header");
         check(!ProbeResult.plausibleStart("微信\n聊天记录"),"skip non-receipt text");

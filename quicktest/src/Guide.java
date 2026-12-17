@@ -19,9 +19,22 @@ public final class Guide extends Activity {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         LinearLayout page=page(this);
-        text(page,"月记    /    01     快捷测试",14,GREEN,true,6);
-        text(page,"试读付款结果",27,INK,true,4);
+        text(page,"月记    /    02     快捷测试",14,GREEN,true,6);
+        text(page,"试读单笔交易",27,INK,true,4);
         note(page,"只显示本次结果，不写账本。建议先用模拟页。");
+        LinearLayout extra=card(page);
+        heading(extra,"扩展识别");
+        note(extra,"微信聊天里的转账卡片、转账与红包详情，以及微信和支付宝的单笔账单。红包请先点开详情。");
+        note(extra,"仅在触发时检查当前可见文字和位置，可能接触聊天内容。跳过输入框，不保存原文。");
+        SharedPreferences prefs=getSharedPreferences("test",MODE_PRIVATE);
+        Switch toggle=new Switch(this);
+        toggle.setText("允许扩展识别");
+        toggle.setTextColor(GREEN);
+        toggle.setTextSize(16);
+        toggle.setMinimumHeight(dp(this,48));
+        toggle.setChecked(prefs.getBoolean("extended",false));
+        toggle.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("extended",on).apply());
+        append(extra,toggle,6);
         LinearLayout service=card(page);
         heading(service,"1   连接无障碍服务");
         connection=text(service,"",16,GREEN,true,8);
@@ -29,7 +42,8 @@ public final class Guide extends Activity {
         button(service,"打开无障碍设置",false,this::authorize);
 
         LinearLayout tile=card(page);
-        heading(tile,"2   添加控制中心开关");
+        heading(tile,"2   选择触发方式");
+        note(tile,"iQOO Neo10  ·  在本服务快捷方式中勾选「无障碍功能启动手势」，从屏幕底部双指上滑，无需临时开启黄色图标。");
         note(tile,"下拉控制中心，进入编辑，把「月记识别」拖到常用区域。");
         if(Build.VERSION.SDK_INT>=33)button(tile,"请求添加「月记识别」",false,this::addTile);
         access=note(tile,"");
@@ -42,12 +56,11 @@ public final class Guide extends Activity {
         LinearLayout tap=card(page);
         heading(tap,"可选   双击背部");
         note(tap,"Redmi K80  ·  在设置中搜索「背部轻敲」「背部轻点」或「快捷手势」。");
-        note(tap,"iQOO Neo10  ·  在「快捷与辅助」中查找能在亮屏时启动应用的手势或按键。");
         note(tap,"若能指定应用，选择黄色图标「月记·识别」，再临时开启下方入口。没有此选项就用控制中心。");
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
         note(page,"识别结果仅在本机短暂显示。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.1.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        text(page,"QuickTest   0.2.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}
@@ -70,7 +83,7 @@ public final class Guide extends Activity {
     }
     private void authorize(){
         new AlertDialog.Builder(this).setTitle("允许读取付款页？")
-            .setMessage("无障碍服务具备读取屏幕的能力。测试包只在触发后尝试读取微信、支付宝或模拟页的可见内容。不会截图、点击付款、保存原文或联网。可随时在系统中关闭。")
+            .setMessage("无障碍服务具备读取屏幕的能力。仅在触发后读取微信、支付宝或模拟页。启用扩展识别后可能接触聊天文字和交易详情。不会截图、点击付款、保存原文或联网。可随时在系统中关闭。")
             .setNegativeButton("取消",null)
             .setPositiveButton("前往设置",(d,i)->{
                 try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}

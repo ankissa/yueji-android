@@ -8,13 +8,13 @@ import java.util.regex.Pattern;
 final class ProbeResult {
     static final String SELF="io.github.ankissa.yueji.quicktest";
     static final String SAMPLE="月记模拟付款页";
-    static final String LOST="未找到付款窗口", EMPTY="页面文字不可读", WRONG="未识别到付款成功页",
+    static final String LOST="未找到付款窗口", EMPTY="页面文字不可读", WRONG="未识别到交易页面",
             UNSAFE="此页面不适合识别", AMOUNT="实付金额不明确", OK="识别成功";
     final String status,channel,detail;
     final long cents;
     final String merchant;
 
-    private ProbeResult(String status,String channel,String detail,long cents,String merchant) {
+    ProbeResult(String status,String channel,String detail,long cents,String merchant) {
         this.status=status;
         this.channel=channel;
         this.detail=detail;
@@ -30,7 +30,7 @@ final class ProbeResult {
         return sampleVisible && SELF.equals(pkg) ? "模拟付款" : "";
     }
     static ProbeResult lost() {
-        return failure(LOST,"","请停留在微信、支付宝付款成功页或模拟页。若控制中心尚未收起，请上滑收起后重试。");
+        return failure(LOST,"","请停留在微信、支付宝的目标页面或模拟页。若控制中心尚未收起，请上滑收起后重试。");
     }
     private static final Pattern HEADER=Pattern.compile(
         "^(?:(?:返回|关闭|完成|微信支付|支付宝|支付结果|付款结果|"+SAMPLE+")\\s+){0,6}"+

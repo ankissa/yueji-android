@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityButtonController;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.*;
+import android.graphics.Rect;
 import android.os.*;
 import android.provider.Settings;
 import android.view.accessibility.*;
@@ -19,7 +20,7 @@ public final class ProbeService extends AccessibilityService {
     private final AccessibilityButtonController.AccessibilityButtonCallback button=
         new AccessibilityButtonController.AccessibilityButtonCallback() {
             @Override public void onClicked(AccessibilityButtonController controller) {
-                trigger(ProbeService.this,"无障碍按钮");
+                trigger(ProbeService.this,"无障碍快捷方式");
             }
         };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
@@ -82,7 +83,7 @@ public final class ProbeService extends AccessibilityService {
         Toast.makeText(c.getApplicationContext(),text,Toast.LENGTH_LONG).show();
     }
     static void trigger(Context c,String via) {
-        if(locked(c)){toast(c,"请解锁后在付款成功页重新触发");return;}
+        if(locked(c)){toast(c,"请解锁后在目标页面重新触发");return;}
         ProbeService s=live;
         if(s==null){
             toast(c,granted(c)?"无障碍已授权，服务未连接。请检查后台限制。":"请先打开「月记·快捷测试」并授权无障碍");
@@ -116,13 +117,16 @@ public final class ProbeService extends AccessibilityService {
                 }
                 if(!channel.isEmpty()){
                     window=root.getWindowId();
-                    StringBuilder text=new StringBuilder();
-                    if(!collect(root,text,new int[]{160},0)){
+                    boolean expanded=getSharedPreferences("test",MODE_PRIVATE).getBoolean("extended",false);
+                    PaymentView page=new PaymentView(channel,expanded);
+                    Rect frame=new Rect();
+                    root.getBoundsInScreen(frame);
+                    if(!collect(root,page,new int[]{260},0,frame,null)){
                         show(ProbeResult.unsafe(channel));return;
                     }
                     if(elapsed()>3000){show(ProbeResult.lost());return;}
-                    if(text.length()>0 || elapsed()>=2000) {
-                        parse(channel,text.toString());return;
+                    if(page.seen() || elapsed()>=2000) {
+                        parse(channel,page);return;
                     }
                 }
             }
@@ -134,34 +138,41 @@ public final class ProbeService extends AccessibilityService {
         if(elapsed()>=2000)show(ProbeResult.lost());
         else main.postDelayed(this::attempt,150);
     }
-    private boolean collect(AccessibilityNodeInfo node,StringBuilder text,int[] left,int depth) {
-        if(depth>22 || --left[0]<0 || node.isPassword() || node.isEditable() || elapsed()>3000)return false;
+    private boolean collect(AccessibilityNodeInfo node,PaymentView page,int[] left,int depth,
+                            Rect frame,PaymentView.Box bubble) {
+        if(depth>30 || --left[0]<0 || node.isPassword() || elapsed()>3000)return false;
         if(node.getWindowId()!=window)return false;
-        if(node.isVisibleToUser()){
-            CharSequence label=node.getText();
-            if(label==null || label.length()==0) label=node.getContentDescription();
-            if(label!=null && label.length()>0){
-                if(label.length()>350 || text.length()+label.length()>1799)return false;
-                String line=label.toString().trim();
-                if(!line.isEmpty()){
-                    text.append(line).append('\n');
-                    if(!ProbeResult.plausibleStart(text.toString()))left[0]=-1;
-                }
-            }
+        if(node.isEditable()){
+            page.input();
+            return page.extended;
         }
-        for(int i=0;left[0]>=0 && i<node.getChildCount();i++){
+        if(node.isVisibleToUser()){
+            PaymentView.Box pos=null;
+            if(page.extended && frame.width()>0 && frame.height()>0){
+                Rect r=new Rect();
+                node.getBoundsInScreen(r);
+                pos=new PaymentView.Box((r.left-frame.left)*1000/frame.width(),(r.top-frame.top)*1000/frame.height(),
+                    (r.right-frame.left)*1000/frame.width(),(r.bottom-frame.top)*1000/frame.height());
+                if(pos.bubble() && bubble==null)bubble=pos;
+            }
+            CharSequence label=node.getText();
+            boolean description=label==null || label.length()==0;
+            if(description)label=node.getContentDescription();
+            if(label!=null && label.length()>0)page.accept(label.toString(),pos,bubble,description);
+        }
+        for(int i=0;!page.finished() && i<node.getChildCount();i++){
             AccessibilityNodeInfo child=node.getChild(i);
             if(child==null)continue;
-            try{if(!collect(child,text,left,depth+1))return false;}
+            try{if(!collect(child,page,left,depth+1,frame,bubble))return false;}
             finally{child.recycle();}
         }
         return true;
     }
-    private void parse(String channel,String text) {
+    private void parse(String channel,PaymentView page) {
         int token=generation;
         worker.execute(()->{
             ProbeResult result;
-            try{result=ProbeResult.parse(channel,text);}
+            try{result=page.result();}
             catch(RuntimeException e){result=ProbeResult.unsafe(channel);}
             ProbeResult value=result;
             main.post(()->{

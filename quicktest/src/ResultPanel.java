@@ -22,7 +22,8 @@ final class ResultPanel {
         text(box,result.status,21,result.cents>0?INK:WARN,true,12);
         if(result.cents>0){
             text(box,result.amount(),32,GREEN,true,6);
-            text(box,"商户   "+(result.merchant.isEmpty()?"未识别":result.merchant),16,INK,true,5);
+            if(!result.merchant.isEmpty())text(box,"交易对象   "+result.merchant,16,INK,true,5);
+            else if(ProbeResult.OK.equals(result.status))note(box,"商户未识别");
         }
         note(box,result.detail);
         button(box,"关闭",true,close);
