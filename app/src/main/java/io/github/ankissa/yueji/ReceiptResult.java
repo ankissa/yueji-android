@@ -8,13 +8,14 @@ final class ReceiptResult {
     enum Event { NEW, ENRICHED, PROMOTED, IGNORED, DUPLICATE }
     enum Delivery { SHOW, UPDATE, CANCEL, NONE }
     final Event event;
-    final boolean pending;
+    final boolean pending,income;
     final String uid,merchant,source,category;
     final long amount;
 
     ReceiptResult(Event event,JSONObject group,JSONObject row) {
         this.event=event;
         pending=group.has("reason");
+        income=row!=null&&"in".equals(row.optString("kind"));
         uid=group.optString("uid");
         merchant=group.optString("merchant");
         String channel=group.optString("channel");
@@ -40,7 +41,7 @@ final class ReceiptResult {
     String title() { return pending?"待确认":"已记录"; }
     String summary() {
         String name=!merchant.isEmpty()?merchant:!source.isEmpty()?source:"交易";
-        String money=amount>0?(pending?"¥":"−¥")+BigDecimal.valueOf(amount,2).toPlainString():"金额待填";
+        String money=amount>0?(pending?"¥":income?"+¥":"−¥")+BigDecimal.valueOf(amount,2).toPlainString():"金额待填";
         return name+"　"+money;
     }
     String detail() {

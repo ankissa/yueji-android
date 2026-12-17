@@ -64,6 +64,7 @@ final class BillScan implements Runnable {
         session.status=msg;
         progress.setText("月记 · "+Bill.label(src)+" · "+session.bills.size()+" 笔\n"+msg);
     }
+    boolean active(){return session!=null;}
     void stop(String reason){
         handler.removeCallbacks(this);
         if(session!=null){session.status=reason;session.scanning=false;}

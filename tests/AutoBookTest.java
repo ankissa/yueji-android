@@ -43,6 +43,28 @@ public class AutoBookTest {
         pending(b,0);
     }
     public static void main(String[] args)throws Exception {
+        extended();
+        for(String src:new String[]{"ali","wx"}){
+            for(String msg:new String[]{"已自动付款9.90元","已自动扣款9.90元","自动续费成功 9.90元","免密支付成功 ¥9.90",
+                    "已成功代扣9.90元","自动扣费成功9.90元","自动付款成功 9.90元","您已通过免密支付9.90元",
+                    "代扣成功 9.90元，余额110元","昨日23:58自动扣款成功9.90元 商户：测试会员"}){
+                Payment p=parse(src,msg,1);
+                assert p.reason.isEmpty() && p.amount==990 && p.type.equals("out"):msg;
+                AutoBook saleBook=new AutoBook("");
+                saleBook.accept(p,T);total(saleBook,1,990);pending(saleBook,0);
+            }
+            for(String msg:new String[]{"明日将自动扣款9.90元","自动扣费提醒：将在明天自动付款9.90元","自动续费已开通 9.90元",
+                    "自动扣款失败9.90元","扣款未完成9.90元","下次扣款金额9.90元","自动扣款即将发生9.90元",
+                    "待自动付款9.90元","自动续费处理中9.90元","签约成功，每月自动扣款9.90元"})
+                assert Payment.parse(src,msg,T,"t")==null:msg;
+        }
+        for(String msg:new String[]{"昨日总支出 36.50元","昨天你共支出36.50元，查看详情","昨日已支付36.50元，共3笔",
+                "昨日支付金额36.50元","支付宝昨日账单：总支出36.50元","每日总结\n支付成功 36.50元",
+                "昨日你在支付宝支出了36.50元","昨天，您通过支付宝支付了36.50元","上周总支出 ¥25.50",
+                "本月支出汇总 100元","周报\n已支付30元","昨天共消费9.90元","支付宝账单日报\n付款金额9.90元",
+                "您的昨日消费小结\n支付金额9.90元","昨天有3笔付款，共支出90元","支付宝昨日收支\n支出36.50元"})
+            assert Payment.parse("ali",msg,T,"t")==null:msg;
+        System.out.println("PASS automatic payments, future charges, agreement notices and spending summaries");
         assert LedgerTransactions.demo().contains("4 条"):LedgerTransactions.demo();
         int price=10;
         for(String wallet:new String[]{"wx","ali"}) for(String bank:new String[]{"boc","cmb"}){
@@ -130,6 +152,66 @@ public class AutoBookTest {
         notifications();
     }
 
+    static void extended() throws Exception {
+        String lines=CaptureRules.notification("支付宝","",new String[]{"商户：视频会员","9.90元","支付方式：花呗"},"查看详情","已自动付款");
+        Payment charge=parse("ali",lines,1);
+        assert charge.amount==990&&charge.funding.equals("花呗")&&charge.reason.isEmpty();
+        assert CaptureRules.notification("支付宝","",new String[]{"已自动付款9元","已自动付款9元"},"","").isEmpty();
+        assert CaptureRules.notification("支付宝","已支付99元",null,"昨日总支出99元","").isEmpty();
+        assert Payment.parse("ali",CaptureRules.notification("支付宝","已支付99元",null,"","每日总结"),T,"x")==null;
+        assert parse("ali",CaptureRules.notification("支付宝","已自动扣款9元",null,"已自动扣款",""),1).amount==900;
+        for(String text:new String[]{"昨日支付宝支付 30元","昨日你共计2笔支出，支付金额30元","已关闭自动付款9元",
+                "自动续费开通成功9元","将在明天自动扣款9元","已取消自动付款9元","未能成功代扣9元"})
+            assert Payment.parse("ali",text,T,"a")==null:text;
+        for(String text:new String[]{"支付中 ¥8","待支付 ¥8","确认付款 ¥8","¥8 校园超市","支付成功\n待付款 ¥8"})
+            assert Payment.parse("wxPage",text,T,"a")==null:text;
+        assert CaptureRules.window(true,"com.tencent.mm.WalletPayResultUI")==CaptureRules.Window.PAYMENT;
+        assert CaptureRules.window(false,"com.alipay.MspContainerActivity")==CaptureRules.Window.PAYMENT;
+        assert CaptureRules.window(true,"dialog.k2")==CaptureRules.Window.NEUTRAL;
+        for(String c:new String[]{"ChatUI","LauncherUI","BaseScanUI","WebView","LoginUI","PaymentHistoryUI"})
+            assert CaptureRules.window(true,c)==CaptureRules.Window.CLOSE;
+        assert CaptureRules.issue(true,true,false,"disabled").isEmpty();
+        assert CaptureRules.issue(false,false,true,"disabled").isEmpty();
+        assert CaptureRules.issue(true,true,true,"unknown").isEmpty();
+        assert CaptureRules.issue(true,true,true,"disabled").contains("无障碍");
+        assert CaptureRules.issue(true,false,false,"disabled").contains("通知");
+        assert Payment.source(Payment.WX,"微信收款助手").equals("wx");
+        assert parse("wx","收款成功 ¥20.00",1).transfer;
+        assert !parse("wx","对方收款成功 ¥20.00",1).transfer;
+        AutoBook b=new AutoBook("");
+        b.accept(charge,T);b.accept(parse("boc","支付宝 消费9.90元 商户：视频会员",2),T);
+        total(b,1,990);pending(b,0);
+        assert b.rows.getJSONObject(0).getJSONObject("auto").getString("funding").equals("花呗");
+        Payment credit=parse("wx","收到来自小林的转账 20元，已存入零钱",2);
+        assert credit.transfer&&credit.merchant.equals("小林")&&credit.type.equals("in");
+        credit.applyTransferSetting(false);
+        b=new AutoBook("");b.accept(credit,T);total(b,0,0);pending(b,1);
+        credit.applyTransferSetting(true);
+        b=new AutoBook("");ReceiptResult receipt=b.accept(credit,T);
+        assert receipt.summary().contains("+¥20.00")&&receipt.income;
+        JSONObject row=b.rows.getJSONObject(0);
+        assert row.getString("kind").equals("in");
+        b.change(new JSONObject().put("op","save").put("id",row.getString("uid"))
+            .put("row",new JSONObject(row.toString()).put("cat","生活费")),T);
+        assert b.memory.getString("收款 · 小林").equals("生活费");
+        Payment debit=parse("wx","已转账给 小林 ¥20.00 对方已收款",3);
+        assert debit.transfer&&debit.merchant.equals("小林")&&debit.type.equals("out");
+        debit.applyTransferSetting(true);
+        assert b.accept(debit,T).summary().contains("−¥20.00");
+        assert b.rows.getJSONObject(1).getString("cat").equals("其他");
+        Payment next=parse("wx","收到来自小林的转账 30元，已存入零钱",4);
+        next.applyTransferSetting(true);b.accept(next,T);
+        assert b.rows.getJSONObject(2).getString("cat").equals("生活费");
+        total(b,3,7000);pending(b,0);
+        for(String text:new String[]{"对方已收款 20元","转账成功 ¥20 待对方收款","已转账给自己 20元","收到来自小林的转账20元 待领取",
+                "退款已存入零钱 20元","已转账给小林20元 你已收款","已转账给小林 20美元","转账到账20元 30元"}){
+            Payment ambiguous=Payment.parse("wx",text,T,"x");
+            if(ambiguous==null)continue;
+            ambiguous.applyTransferSetting(true);
+            assert !ambiguous.reason.isEmpty():text;
+        }
+        System.out.println("PASS rich notifications, page gates, permission checks, funding, transfers, income signs and directional memory");
+    }
     static void notifications() throws Exception {
         class Store extends LedgerTransactions {
             String raw="";

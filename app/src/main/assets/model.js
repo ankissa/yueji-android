@@ -75,6 +75,8 @@ const Book = (() => {
            !Array.isArray(sources) || sources.length>8 ||
            !sources.every(s=>['wx','ali','boc','cmb','wxPage','aliPage','bocWx','cmbWx'].includes(s))) throw Error('source');
         row.auto={time,merchant,channel,bank,sources};
+        if(auto.transfer===true)row.auto.transfer=true;
+        if(['零钱通','零钱','余额宝','余额','花呗','信用卡','储蓄卡','借记卡','银行卡'].includes(auto.funding))row.auto.funding=auto.funding;
         if(auto.dayOnly===true)row.auto.dayOnly=true;
       }
       out.rows.push(row);

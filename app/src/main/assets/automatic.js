@@ -7,7 +7,7 @@ window.Automation=(()=>{
   const time=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
   const sources=r=>r.sources.map(k=>labels[k]).join('、');
   const when=r=>r.dayOnly?Book.today(new Date(r.time)):time(r.time);
-  const info=r=>r?`<div class="hint receipt">${esc([r.channel,r.bank,r.merchant].filter(Boolean).join(' · '))}
+  const info=r=>r?`<div class="hint receipt">${esc([r.channel,r.bank,r.funding,r.merchant].filter(Boolean).join(' · '))}
       <small>${esc(when(r))} · ${esc(sources(r))}</small></div>`:'';
   function load(raw){
     const s=JSON.parse(raw);
@@ -33,6 +33,7 @@ window.Automation=(()=>{
   function route(){
     while(links.length){
       const uid=links.shift();
+      if(uid==='health'){page=5;render();window.scrollTo(0,0);continue;}
       const i=pending.findIndex(r=>r.uid===uid),j=data.rows.findIndex(r=>r.uid===uid);
       page=0;query='';searching=false;price=0;shown=80;
       if(i>=0 || j>=0) month=(i>=0?Book.today(new Date(pending[i].time)):data.rows[j].date).slice(0,7);
@@ -90,6 +91,7 @@ window.Automation=(()=>{
     return `<header class="row settingsTitle">${btn('back',icon('prev'),'square','返回设置')}<h2>自动记账</h2></header>
       <section class="card autoCard">
         ${toggle('enabled','自动记账',s.enabled,'明确的消费自动入账，存疑的等你确认')}
+        ${toggle('transfers','转账自动入账',s.transfers,'仅限方向明确的微信、支付宝转账')}
         ${link('notifications','通知使用权',s.access?s.listening?'已连接':'等待连接':'去授权')}
         ${link('background','开机恢复与后台运行',!s.enabled?'已暂停':!s.access?'未授权':s.listening?'监听中':'等待连接')}
         ${toggle('pages','补读付款成功页',s.pages,'可选 · 仅微信支付和支付宝')}
@@ -113,11 +115,15 @@ window.Automation=(()=>{
         ${link('history','自动记账记录') }${link('memory','商户分类记忆',Object.keys(memory).length+' 条')}
       </section>
       <section class="card autoCard"><h2>帮助与诊断</h2>
+        ${link('log','识别记录',(s.log||[]).length+' 条')}
+        ${toggle('health','权限失效提醒',s.health,'通知使用权或已选的付款页权限关闭时提醒')}
+        ${s.health?link('alertAccess','提醒通知权限',!s.canPost||s.healthChannel===false?'去允许':'已允许'):''}
+        <p>${!s.enabled?'自动记账已暂停':!['wx','ali','boc','cmb'].some(k=>s[k])?'选择支付渠道后开始自检':(s.scheduled?'约每 6 小时自检':'定期自检尚未启动')+(s.checked?' · 最近检查 '+esc(time(s.checked)):'')}${s.enabled&&s.issue?'<br>'+esc(s.issue):''}</p>
         ${link('guide','权限设置教程') }${link('demo','模拟识别测试')}
         <p>最近处理 · ${s.at?esc(time(s.at)+' '+s.last):'暂无记录'}</p>
       </section>`;
   }
-  const preview=(r)=>`<b>${r.amount?'¥'+money(r.amount):'金额待填'}</b> · ${esc(r.note||r.merchant||r.channel||r.bank||'商户未知')}<small>${esc(when(r))} · ${esc(sources(r))}</small>`;
+  const preview=(r)=>`<b>${r.amount?(r.kind==='in'?'+¥':'¥')+money(r.amount):'金额待填'}</b> · ${esc(r.note||r.merchant||r.channel||r.bank||'商户未知')}<small>${esc(when(r))} · ${esc(sources(r))}${r.funding?' · '+esc(r.funding):''}</small>`;
   function check(i){
     const r=pending[i];
     const matches=(r.candidates||[]).map(uid=>data.rows.findIndex(row=>row.uid===uid)).filter(j=>j>=0);
@@ -160,6 +166,11 @@ window.Automation=(()=>{
       closeSheet();render();
     }
     if(a==='settings'){page=5;render();window.scrollTo(0,0);return;}
+    if(a==='log')return openSheet('识别记录',
+      '<p>最近 20 条处理结果，仅存本机。未收到的通知不会显示。请在明细中核对或检测漏账。</p>'+
+      ((s.log||[]).slice().reverse().map(x=>`<div class="hint receipt">${esc(labels[x.source]||'支付提醒')} · ${esc(x.status)}<small>${esc(time(x.time))}</small></div>`).join('')||'<p>暂无识别记录</p>')+
+      (s.log&&s.log.length?btn('auto:clearLog','清空识别记录','link red'):''));
+    if(a==='clearLog')return set('clearLog',true);
     if(a==='background') return openSheet('开机恢复与后台运行',
       '<p>开启自动记账并授权通知使用权后，重启并首次解锁时，月记会尝试恢复监听。无需打开界面，也不会显示常驻通知。</p>'+
       '<p>若重启后漏记，请在系统设置中搜索「自启动」并允许月记启动，检查电池设置是否限制后台运行。强行停止后请重新打开月记。</p>'+
@@ -172,6 +183,12 @@ window.Automation=(()=>{
       <p>4. 返回本页检查连接。模拟测试仅检查解析和合并逻辑。未收到的信息无法补录，请定期对账。</p>
       <p>可随时暂停采集。要撤销系统权限，请分别进入通知使用权、无障碍设置关闭月记。</p>`);
     if(a==='toggle'){
+      if(b==='health'&&!s.health)return openSheet('开启权限失效提醒',
+        '<p>开启自动记账并选择渠道后，约每 6 小时检查一次权限。系统可能推迟检查。仅在所需授权关闭时提醒，不显示账单信息。</p>'+
+        btn('auto:enable:health','开启并允许通知','primary')+btn('close','取消','link'));
+      if(b==='transfers'&&!s.transfers)return openSheet('开启转账自动入账',
+        '<p>方向明确的到账通知记为收入，已转账给他人的通知记为支出。个人往来可能影响预算，请留意自己的账户互转。</p><p>退款、待收款和方向不明确的交易不会自动入账。修改转账分类后，按对象名称和收支方向分别记忆。</p>'+
+        btn('auto:enable:transfers','同意并开启','primary')+btn('close','取消','link'));
       if(b==='alerts'&&!s.alerts){
         return openSheet('开启记账结果通知','<p>仅在本机显示交易金额、商户和记账状态。锁屏显示受系统隐私设置影响。</p>'+
           '<p>发送通知和读取支付通知是两项独立权限。拒绝发送通知不影响记账。</p>'+
@@ -180,8 +197,8 @@ window.Automation=(()=>{
       if(!s[b]&&(b==='enabled'||b==='pages')){
         const pages=b==='pages';
         return openSheet(pages?'补读付款成功页':'开启自动记账',`<p>${pages?
-          '无障碍服务有读取屏幕内容的能力。月记仅在已选微信、支付宝的特定付款结果窗口读取成功标志、商户和金额等交易字段，不截图、不操作屏幕。':
-          '系统通知使用权可接触其他通知。月记只解析选定渠道的支付提醒，提取金额、商户、时间和支付方式。明确消费会自动写入账本。'}</p>
+          '无障碍服务能读取屏幕内容。月记仅在已选微信、支付宝的特定支付窗口内短时检查付款结果，最多 30 秒。跳过输入框和密码，不截图、不操作屏幕。':
+          '系统通知使用权可接触其他通知。月记只解析选定渠道的支付提醒，提取金额、商户、时间和支付方式。明确消费会自动写入账本。识别记录仅保留最近 20 条来源、时间和处理结果。'}</p>
           <p>仅在本机处理，不保存原始通知或页面。随时可以关闭本功能并在系统中撤销授权。</p>
           ${btn('auto:enable:'+b,'同意并开启','primary')}${btn('close','取消','link')}`);
       }
@@ -189,7 +206,7 @@ window.Automation=(()=>{
     }
     if(a==='enable'){
       set(b,true);
-      if(b==='alerts' && status().alerts) native.alertAccess(true);
+      if((b==='alerts'||b==='health') && status()[b]) native.alertAccess(true);
       return;
     }
     if(a==='notifications'||a==='accessibility'){
@@ -210,7 +227,7 @@ window.Automation=(()=>{
     if(a==='history'){
       const list=data.rows.map((row,i)=>({row,i})).filter(x=>x.row.auto).sort((x,y)=>y.row.auto.time-x.row.auto.time);
       const n=+b||0;
-      return openSheet('自动记账记录',list.slice(n,n+50).map(({row,i})=>btn('edit'+i,`<span>${preview({...row.auto,amount:row.amount})}</span>${icon('next')}`,'entry')).join('')+
+      return openSheet('自动记账记录',list.slice(n,n+50).map(({row,i})=>btn('edit'+i,`<span>${preview({...row.auto,amount:row.amount,kind:row.kind})}</span>${icon('next')}`,'entry')).join('')+
         (n+50<list.length?btn('auto:history:'+(n+50),'下一页','link'):'')||'<p>暂无记录</p>');
     }
     if(a==='memory') return openSheet('商户分类记忆',keys.length?

@@ -42,10 +42,22 @@ final class LedgerStore extends LedgerTransactions {
         return prefs.getBoolean(AutoBook.namespace(source),false);
     }
     synchronized boolean option(String k,boolean value) {
+        if("clearLog".equals(k))return prefs.edit().remove("log").remove("at").remove("last").commit();
         if(!Arrays.asList(Payment.OPTIONS).contains(k)) return notifications.option(k,value);
         if(!prefs.edit().putBoolean(k,value).commit()) return false;
-        if(value && !connected) rebind();
+        checkHealth();
         return true;
+    }
+    void checkHealth(){
+        boolean enabled=prefs.getBoolean("enabled",false);
+        boolean wallets=allowed("wx")||allowed("ali");
+        boolean selected=wallets||allowed("boc")||allowed("cmb");
+        boolean scheduled=HealthJob.update(app,enabled&&selected);
+        String issue=CaptureRules.issue(selected,granted(),wallets&&prefs.getBoolean("pages",false),pageGrant());
+        prefs.edit().putLong("checked",System.currentTimeMillis()).putString("issue",issue)
+                .putBoolean("scheduled",scheduled).apply();
+        notifications.health(prefs.getBoolean("health",false)?issue:"");
+        if(enabled)rebind();
     }
     private ComponentName listener() { return new ComponentName(app,ReceiptListener.class); }
     private boolean granted() {
@@ -83,6 +95,8 @@ final class LedgerStore extends LedgerTransactions {
             JSONObject s=new JSONObject();
             for(String k:Payment.OPTIONS) s.put(k,prefs.getBoolean(k,false));
             notifications.status(s);
+            s.put("checked",prefs.getLong("checked",0)).put("issue",prefs.getString("issue",""))
+                .put("scheduled",prefs.getBoolean("scheduled",false)).put("log",log());
             return s.put("access",granted()).put("listening",connected).put("pageService",pagesConnected).put("pageGrant",pageGrant())
                     .put("last",prefs.getString("last","")).put("at",prefs.getLong("at",0)).toString();
         } catch(JSONException e) { return "{}"; }
@@ -105,18 +119,44 @@ final class LedgerStore extends LedgerTransactions {
     }
     @Override void afterReceipt(ReceiptResult result) { notifications.post(result); }
     @Override void afterChange(String op,String uid) { notifications.changed(op,uid); }
+    private JSONArray log(){
+        try{return new JSONArray(prefs.getString("log","[]"));}catch(JSONException e){return new JSONArray();}
+    }
+    // Only a fixed source code, status and time are retained. No amounts, parties or original text.
+    synchronized void diagnostic(String source,String status){
+        if(!allowed(source))return;
+        try{
+            long now=System.currentTimeMillis();
+            JSONArray list=log();
+            while(list.length()>=20)list.remove(0);
+            list.put(new JSONObject().put("source",source).put("status",status).put("time",now));
+            prefs.edit().putString("log",list.toString()).putString("last",status).putLong("at",now).apply();
+        }catch(JSONException ignored){}
+    }
     void receive(String source,String text,long time,String event) {
         if(!allowed(source)) return;
         worker.execute(()-> {
-            String result;
-            try {
-                Payment p=Payment.parse(source,text,time,event);
-                if(p==null) return;
-                result=record(p);
-                if(result.isEmpty()) return;
-            } catch(Exception e) { result="识别或保存失败，请核对账本与剩余空间"; }
-            prefs.edit().putString("last",result).putLong("at",System.currentTimeMillis()).apply();
-            refresh();
+            if(!allowed(source))return;
+            Payment p;
+            try{p=Payment.parse(source,text,time,event);}
+            catch(RuntimeException e){diagnostic(source,"识别失败，请核对账单");return;}
+            if(p!=null)savePayment(p);
+            else if(Payment.summary(text))diagnostic(source,"已跳过收支汇总");
+            else if(Payment.has(text,"支付|付款|扣款|续费|代扣|扣费|消费|转账|收款"))
+                diagnostic(source,"未识别到已完成的单笔交易");
         });
+    }
+    void savePayment(Payment p){
+        String result;
+        try {
+            synchronized(this){
+                if(!allowed(p.source))return;
+                p.applyTransferSetting(prefs.getBoolean("transfers",false));
+                result=record(p);
+            }
+            if(result.isEmpty()){diagnostic(p.source,"已跳过重复提醒");return;}
+        }catch(Exception e){result="保存失败，请核对账本与剩余空间";}
+        diagnostic(p.source,result);
+        refresh();
     }
 }

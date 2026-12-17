@@ -11,7 +11,9 @@ import java.util.regex.*;
 final class Payment {
     static final String WX="com.tencent.mm", ALI="com.eg.android.AlipayGphone",
             BOC="com.chinamworld.bocmbci", CMB="cmb.pb";
-    static final String[] OPTIONS={"enabled","pages","wx","ali","boc","cmb","bocWx","cmbWx"};
+    static final String[] OPTIONS={"enabled","pages","wx","ali","boc","cmb","bocWx","cmbWx","transfers","health"};
+    String funding="";
+    boolean transfer;
     String source, channel="", bank="", merchant="", tail="", order="", fingerprint, reason="", type="out";
     long time, amount;
 
@@ -21,7 +23,7 @@ final class Payment {
         if (CMB.equals(pkg)) return "cmb";
         if (!WX.equals(pkg)) return "";
         switch (title.trim()) {
-            case "微信支付": case "微信支付凭证": return "wx";
+            case "微信支付": case "微信支付凭证": case "微信收款助手": return "wx";
             case "中国银行微银行": case "中国银行信用卡": return "bocWx";
             case "招商银行": case "招商银行信用卡": return "cmbWx";
             default: return "";
@@ -78,15 +80,35 @@ final class Payment {
         } catch(DateTimeException ignored) {}
         return received;
     }
+    // Check aggregates before looking for a single amount. A dated receipt may also say 昨日.
+    static boolean summary(String text) {
+        String s=text.replaceAll("\\s+","");
+        if(has(s,"(?:收支|交易|账单|消费|支出|支付|付款)(?:统计|汇总|小结|总结|总额|总计|总金额)|总支出|总消费|累计支出|共(?:计)?\\d+笔|(?:日报|周报|月报|日账单|周账单|月账单)|(?:每日|每周|每月|昨日|昨天|上周|上月)(?:总结|小结|回顾|收支|账单)")) return true;
+        if(!has(s,"昨日|昨天|上周|本周|上月|本月|今日|今天|本日|上个?星期|近[七7]天"))return false;
+        if(has(s,"(?:共计?|累计|合计|一共|总共)(?:支付|消费|支出|花费|花了|付款|交易)|(?:支付|支出|消费|付款)(?:合计|共计|总计|了?\\d+笔)"))return true;
+        if(has(s,"\\d{1,2}[:：]\\d{2}|订单号|交易单号|流水号|收款方|商户|(?:自动|免密)(?:付款|支付|扣款|扣费|续费)|代扣|付款成功|支付成功|扣款成功"))return false;
+        return has(s,"(?:昨日|昨天|上周|本周|上月|本月|上个?星期|近[七7]天).{0,32}(?:支付金额|已支付|支付了|支付[:¥￥\\d]|消费|支出|花费|花了|付款金额|已付款|付款了)");
+    }
+    private static final String DEBIT="(?:自动(?:付款|支付|扣款|扣费|续费|代扣)|免密(?:支付|付款|扣款)|代扣(?:款)?|扣费|续费)";
+    void applyTransferSetting(boolean enabled){
+        if(enabled&&transfer)reason="";
+    }
     static Payment parse(String source,String text,long received,String event) {
         if(text==null || text.length()>4096 || source.isEmpty()) return null;
         String s=normalize(text);
+        if(summary(s))return null;
+        String compact=s.replaceAll("\\s+","");
+        if(has(compact,"(?:将|即将|预计|计划|预定|下次|待|准备|拟|尚未|未)(?:于.{0,16})?(?:为你|为您|发起|进行)?(?:自动|免密)?(?:代扣|扣款|扣费|续费|付款|支付)|(?:自动|免密)?(?:代扣|扣款|扣费|续费|付款|支付)(?:中|即将|未完成|未扣款|申请中)|签约成功|(?:自动|免密).{0,6}(?:已开通|开通成功|已签约|已解约)|(?:扣款|扣费|续费)前提醒|暂未扣款|未扣费"))return null;
+        boolean debit=has(compact,"(?:已(?:成功)?(?:通过|完成)?|成功)"+DEBIT+"|"+DEBIT+"(?:成功|已成功|已完成|完成|了)|已(?:成功)?向[^,。]{1,30}自动(?:付款|支付)");
+        if(!debit && !has(compact,"已扣款|已付款|已支付|扣款成功|支付成功|付款成功")
+                && has(compact,DEBIT+"提醒|扣款提醒|自动扣款计划|续费通知.{0,12}到期|(?:明天|明日|即将|预计|下次|将从|将为).{0,24}(?:扣款|扣费|代扣|续费|自动付款)"))return null;
+        if(has(compact,"(?:取消|关闭|开通|解约|签约|未完成|尚未完成|未能|未能成功)(?:了|您的|该)?"+DEBIT+"|"+DEBIT+"(?:已取消|关闭|签约|开通|解约|未成功|未完成)|未成功扣款"))return null;
         if(has(s,"(?:满|累计|本月|上月|本周|今日共|每笔|每月|单笔)(?:支付|消费|支出|交易)|(?:消费|支付)满|可享|领券|已过期|限时|免息|账单日|最低还款|预计扣|将于|拟扣|待入账|还款提醒|交易未完成|未支付|已失效|未付款|扣款中|取消支付|免密支付已开通")) return null;
         if(has(s,"验证码|动态码|校验码|密码|失败|未成功|已取消|待支付|待付款|待扣款|即将扣款|支付请求|请付款|请支付|交易关闭|已关闭|优惠券领取|领红包|抽奖|营销|月账单|日账单|支付中|处理中|支付提醒.{0,8}请|预授权")) return null;
         boolean page=source.endsWith("Page"), official=source.endsWith("Wx");
         boolean wallet=source.startsWith("wx")||source.startsWith("ali");
-        boolean other=has(s,"退[款回]|退货|退还|冲正|撤销|转账|转入|转出|收款成功|收款金额|收款到账|已收款|收到|收入|入账|到账|还款|红包|充值|提现|取现|汇款|还贷");
-        boolean success=has(s,"支付成功|付款成功|扣款成功|消费成功|成功支付|成功付款|已支付|已付款|已扣款|完成支付|支付凭证|付款凭证|付款金额|支付金额|交易成功|向[^,\\n]{1,40}(?:支付|付款)了");
+        boolean other=has(s,"退[款回]|退货|退还|冲正|撤销|转账|转入|转出|收款成功|成功收款|收款金额|收款到账|已收款|已存入零钱|收到|收入|入账|到账|还款|红包|充值|提现|取现|汇款|还贷");
+        boolean success=debit||has(s,"支付成功|付款成功|扣款成功|消费成功|成功支付|成功付款|已支付|已付款|已扣款|完成支付|支付凭证|付款凭证|付款金额|支付金额|交易成功|向[^,\\n]{1,40}(?:支付|付款)了");
         if(page && !has(s,"^(?:支付成功|付款成功|已支付成功|交易成功)(?:\\s|$|¥)")) return null;
         if(!other && !success && !has(s,"消费|支出|扣款|实付|支付人民币|支付\\s*[¥\\d]")) return null;
         if(official && !has(s,"尾号|账户|储蓄卡|信用卡|借记卡|动账|交易提醒|消费提醒")) return null;
@@ -98,11 +120,14 @@ final class Payment {
         p.bank=source.startsWith("boc")?"中国银行":source.startsWith("cmb")?"招商银行":
                 has(s,"中国银行|中行[卡储信借]")?"中国银行":has(s,"招商银行|招行[卡储信借]")?"招商银行":"";
         p.tail=field(s,"(?:尾号|卡号末四位|卡尾数|\\*{2,}|卡\\s*[（(])\\s*[:为]?\\s*(\\d{4})(?!\\d)");
+        p.funding=field(s,"(?:付款方式|支付方式|扣款方式|资金来源|使用|通过)\\s*:?\\s*(?:中国银行|招商银行|招行|中行|微信|支付宝)?\\s*(零钱通|零钱|余额宝|余额|花呗|信用卡|储蓄卡|借记卡|银行卡)(?!不足|提醒|变动)");
+        if(p.funding.isEmpty()&&!wallet)p.funding=field(s,"(信用卡|储蓄卡|借记卡)");
         String id=field(s,"(?:交易单号|交易号|支付单号|订单号|订单编号|流水号)\\s*:?\\s*([a-zA-Z0-9_-]{5,80})");
         if(!id.isEmpty()) p.order=hash(id);
         String name=field(s,"(?:商户名称|商家名称|商户全称|交易商户|收款方|收款商户|商户|商家|付款给|收款单位)\\s*:?\\s*([^\\n,。;；【|]{1,60})");
         String payee=field(s,"向([^,\\n。;；]{1,40}?)(?:完成支付|支付|付款)");
         if(!payee.isEmpty()) name=payee;
+        if(other && name.isEmpty()) name=field(s,"(?:已转账给|转账来自|收到来自|付款人|转账给)[: ]*([^\\n,。;；【|¥\\d]{1,30}?)(?=的转账|\\s|¥|,|。|$)");
         if(name.isEmpty()) name=field(s,"(?:向|在|于)([^,\\n。;；]{2,40}?)(?:完成支付|支付|付款|消费)");
         name=name.replaceFirst("(?:\\s*(?:实付|支付金额|付款金额|交易时间|付款方式|支付方式|订单号|交易单号|尾号|余额|交易金额|¥|人民币|\\d+\\.\\d{2}元)).*$","")
                 .replaceFirst("^(?:财付通|微信支付|支付宝)[-*－]","").trim();
@@ -125,6 +150,17 @@ final class Payment {
         } else if(other) {
             p.reason="非普通消费，请核对收支";
             p.type=has(s,"退款|退回|退还|收款成功|收款金额|已收款|收到|转入|收入|入账|到账")?"in":"review";
+            boolean outgoing=has(compact,"已转账给|已成功转账给|向.{1,30}转账成功|已转出");
+            boolean incoming=has(compact,"(?:你|您|本人)已收款|已存入(?:你的|您的)?零钱|收款到账|转账到账|收到来自.{1,30}的转账|收款成功|成功收款");
+            boolean acceptedByOther=has(compact,"(?:对方|收款方|商家|他人)(?:已|成功)?收[款钱]|已被接收");
+            if(acceptedByOther||outgoing)p.type="review";
+            if(wallet&&!page && p.amount>0 && has(s,"¥|元|人民币|CNY|RMB")
+                    && (outgoing!=incoming) && !(acceptedByOther&&incoming)
+                    && !has(compact,"待|未收|未到账|未领取|提醒你|申请|将于|预计|退|还款|红包|充值|提现|取现|冲正|撤销|还贷|汇款|自己|本人账户|本人银行卡|手续费|请求|邀请|冻结|转入银行卡|零钱通|余额宝|理财|测试|示例")){
+                p.type=incoming?"in":"out";
+                p.transfer=true;
+                p.reason=incoming?"转账收款，请确认收入":"转账转出，请确认支出";
+            }
         } else if(p.amount==0) {
             p.reason="请核对实付金额和币种"; p.amount=0;
         } else if(official) p.reason="公众号提醒，需核对来源";

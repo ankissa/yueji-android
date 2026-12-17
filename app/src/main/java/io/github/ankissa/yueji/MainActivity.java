@@ -50,6 +50,11 @@ public final class MainActivity extends Activity {
 
     private void receiveLink(Intent intent) {
         String action=intent.getAction();
+        if(ReceiptNotifications.HEALTH_ACTION.equals(action)){
+            if((intent.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)receiptLinks.offer("health");
+            intent.setAction(Intent.ACTION_MAIN);
+            return;
+        }
         if(action==null || !action.startsWith(ReceiptNotifications.ACTION)
                 || (intent.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0) return;
         String id=action.substring(ReceiptNotifications.ACTION.length());
@@ -530,7 +535,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         store.observer=changed;
-        store.rebind();
+        store.checkHealth();
         changed.run();
         if (web != null) web.evaluateJavascript("window.refreshDay && refreshDay()",null);
     }

@@ -8,6 +8,8 @@ import org.json.*;
 
 final class ReceiptNotifications {
     static final String ACTION="io.github.ankissa.yueji.RECEIPT.";
+    static final String HEALTH_ACTION="io.github.ankissa.yueji.HEALTH";
+    private static final String HEALTH="health";
     private static final String RECORDED="recorded", REVIEW="review";
     private static final int ID=1;
     private final Context app;
@@ -31,12 +33,26 @@ final class ReceiptNotifications {
         NotificationChannel c=manager.getNotificationChannel(id);
         return c==null || c.getImportance()!=NotificationManager.IMPORTANCE_NONE;
     }
+    void health(String issue){
+        try{
+            if(issue.isEmpty()){manager.cancel(2);return;}
+            if(!manager.areNotificationsEnabled())return;
+            manager.createNotificationChannel(new NotificationChannel(HEALTH,"自动记账权限提醒",NotificationManager.IMPORTANCE_DEFAULT));
+            if(!available(HEALTH))return;
+            Intent open=new Intent(app,MainActivity.class).setAction(HEALTH_ACTION);
+            manager.notify(2,new Notification.Builder(app,HEALTH)
+                .setSmallIcon(app.getResources().getIdentifier("receipt_icon","drawable",app.getPackageName()))
+                .setContentTitle("请检查月记自动记账").setContentText(issue+"，点击检查")
+                .setContentIntent(PendingIntent.getActivity(app,0,open,PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(true).setAutoCancel(true).build());
+        }catch(RuntimeException ignored){}
+    }
     private boolean enabled(String key) { return prefs.getBoolean(key,!"alerts".equals(key)); }
     void status(JSONObject s) throws JSONException {
         for(String key:new String[]{"alerts","alertRecorded","alertReview"}) s.put(key,enabled(key));
         try {
             s.put("canPost",manager.areNotificationsEnabled()).put("recordedChannel",available(RECORDED))
-                    .put("reviewChannel",available(REVIEW));
+                    .put("reviewChannel",available(REVIEW)).put("healthChannel",available(HEALTH));
         } catch(RuntimeException e) { s.put("canPost",false); }
     }
     boolean option(String key,boolean value) {

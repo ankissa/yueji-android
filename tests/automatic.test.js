@@ -26,7 +26,7 @@ const Book=require('../app/src/main/assets/model');
         read:()=>JSON.stringify(state),autoStatus:()=>JSON.stringify(options),
         nextReceipt:()=>links.shift()||null,alertAccess:v=>actions.push('alert:'+v),
         backgroundSettings:()=>actions.push('appInfo'),
-        autoOption:(k,v)=>{options[k]=v;return true;},autoSettings:x=>actions.push(x),
+        autoOption:(k,v)=>{if(k==='clearLog')options.log=[];else options[k]=v;return true;},autoSettings:x=>actions.push(x),
         autoDemo:()=>'4 条提醒合并为 1 笔',change:(raw,rev)=>{
           if(state.revision!==rev)return 'stale';
           const c=JSON.parse(raw);actions.push(c);
@@ -77,6 +77,25 @@ const Book=require('../app/src/main/assets/model');
     await p.evaluate(()=>{options.access=options.listening=options.pageService=true;refreshAuto();window.scrollTo(0,0);});
     assert.match(await text(),/正在监听/);
     await shot('settings');
+    await tap('auto:toggle:transfers');await tap('close');
+    assert.equal(await p.evaluate(()=>!!options.transfers),false);
+    await tap('auto:toggle:transfers');await tap('auto:enable:transfers');
+    assert.equal(await p.evaluate(()=>options.transfers),true);
+    await tap('auto:toggle:health');await tap('auto:enable:health');
+    assert.equal(await p.evaluate(()=>actions.at(-1)),'alert:true');
+    await p.evaluate(()=>{
+      options.log=[{source:'ali',time:Date.now(),status:'已跳过收支汇总'}];
+      options.scheduled=true;options.checked=Date.now();options.issue='通知使用权已关闭';
+      links.push('health');refreshAuto();
+    });
+    assert.match(await text(),/通知使用权已关闭/);
+    assert.match(await text(),/6 小时/);
+    await tap('auto:log');assert.match(await p.textContent('#sheet'),/支付宝 · 已跳过收支汇总/);
+    await tap('auto:clearLog');await tap('auto:log');assert.match(await p.textContent('#sheet'),/暂无识别记录/);
+    await tap('close');await tap('auto:toggle:health');
+    await p.evaluate(()=>{state.rows[0].auto.funding='花呗';refreshAuto();});
+    await tap('auto:history');assert.match(await p.textContent('#sheet'),/花呗/);await tap('close');
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await tap('auto:background');assert.match(await p.textContent('#sheet'),/首次解锁/);
     await tap('auto:appInfo');assert.equal(await p.evaluate(()=>actions.at(-1)),'appInfo');
     await tap('auto:toggle:alerts');await tap('auto:enable:alerts');
