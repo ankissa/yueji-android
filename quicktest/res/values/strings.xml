@@ -1,0 +1,10 @@
+<resources>
+    <string name="description">仅在你触发测试时读取微信、支付宝付款结果或内置模拟页的可见文字，显示一次识别结果。无障碍权限可接触屏幕内容。测试包不截图、不记账、不联网。</string>
+    <style name="ProbeTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F6F2</item>
+        <item name="android:colorAccent">#106957</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F3F6F2</item>
+        <item name="android:navigationBarColor">#173F36</item>
+    </style>
+</resources>
