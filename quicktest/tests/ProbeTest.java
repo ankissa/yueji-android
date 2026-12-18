@@ -42,6 +42,12 @@ public final class ProbeTest {
         java.util.Arrays.fill(pixels,dark);
         check(scan(pixels).cents==0,"empty frame");
         paint(pixels,120,300,280,330,0xffffffff);
+        check(scan(pixels,"支付成功\n商户名称：校园食堂","¥6.50").merchant.equals("校园食堂"),"OCR shop");
+        check(scan(pixels,"支付成功\n商户名称\n校园超市","¥6.50").merchant.equals("校园超市"),"split OCR merchant");
+        check(scan(pixels,"支付成功\n商户名称","¥6.50").merchant.isEmpty(),"empty label");
+        check(scan(pixels,"支付成功\n备注：校园食堂","¥6.50").merchant.isEmpty(),"ignore memo");
+        check(scan(pixels,"支付成功\n商户：甲店\n商户：乙店","¥6.50").merchant.isEmpty(),"ambiguous shops");
+        check(scan(pixels,"支付成功\n商户：账户123456","¥6.50").merchant.isEmpty(),"sensitive shop");
         String sent="测试甲已收款\n转账时间 2025年1月2日 12:34:56\n收款时间 2025年1月2日 12:35:00";
         ProbeResult transfer=scan(pixels,sent,"￥12.30");
         java.time.LocalDateTime now=java.time.LocalDateTime.of(2026,3,1,15,42);
@@ -304,7 +310,37 @@ public final class ProbeTest {
         check(!Draft.validTime("2026-02-29 18:42:00") && !Draft.validTime("2026-06-21 24:00:00"),"strict date");
         check(!Draft.validTime("2026-06-21 12:00") && Draft.validTime("2024-02-29 19:45:02"),"seconds required");
     }
+    static void classification(){
+        java.time.LocalDateTime now=java.time.LocalDateTime.of(2026,3,1,15,42);
+        for(String[] pair:new String[][]{{"瑞幸咖啡","餐饮"},{"校园超市","购物"},{"地铁","交通"},
+                {"书店","学习"},{"淘宝闪购","餐饮"},{"药房","医疗"},{"影院","娱乐"},{"物业","住房"},{"测试甲","其他"}}){
+            Draft d=new Draft(new ProbeResult("","支付宝","",150,pair[0]),now);
+            check(d.category.equals(pair[1]) && !d.remember(),"shop rule "+pair[1]);
+        }
+        Draft a=new Draft(new ProbeResult("","微信支付","",150,"Coffee 咖啡"),now);
+        Draft b=new Draft(new ProbeResult("","微信支付","",150,"COFFEE  咖啡"),now);
+        Draft c=new Draft(new ProbeResult("","微信支付","",150,"甲店"),now);
+        check(!a.differentShop(b.shopKey()) && a.differentShop(c.shopKey()),"same price different shops");
+        check(!a.differentShop(null) && !a.differentShop(""),"legacy and anonymous still reviewed");
+        String key=a.shopKey();
+        a.note="购物";a.recommend("下午茶");
+        check(a.category.equals("下午茶") && key.equals(a.shopKey()) && !a.remember(),"memory overrides rule");
+        a.choose("早餐");a.recommend("旧分类");
+        check(a.remember() && a.category.equals("早餐"),"manual correction wins");
+        a.channel="支付宝";
+        check(!a.remember() && a.shopKey().isEmpty(),"channel correction never trains another wallet");
+        b.direction=Draft.IN;b.recommend(null);
+        check(b.category.equals("其他"),"no expense rule on income");
+        for(String s:new String[]{"","尾号1234","微信支付","商户","12345678","用户*","交易成功"}){
+            Draft d=new Draft(new ProbeResult("","支付宝","",150,s),now);
+            d.choose("交通");
+            check(!d.remember() && d.shopKey().isEmpty(),"unknown shop");
+        }
+        Draft chat=new Draft(new ProbeResult("","微信聊天","",150,"咖啡店",ProbeResult.Kind.CHAT_SENT,""),now);
+        check(chat.category.equals("转账") && chat.shopKey().isEmpty(),"never learn chat titles");
+    }
     public static void main(String[] args){
+        classification();
         review();
         headerAmounts();
         transactions();
@@ -319,8 +355,10 @@ public final class ProbeTest {
         check(ProbeResult.channel("com.example",true).isEmpty(),"unrelated apps excluded");
         check(ProbeResult.channel(Payment.BOC,true).isEmpty(),"bank excluded");
         ProbeResult demo=ProbeResult.parse(ProbeResult.channel(ProbeResult.SELF,true),
-            "月记模拟付款页\n支付成功\n¥16.80\n商户：瑞幸咖啡\n付款方式：模拟钱包\n保持此页打开\n下拉控制中心，点「月记识别」。也可使用已配置的手势或无障碍按钮。\n下方按钮可单独验证页面读取，帮助判断快捷入口是否正常。\n直接测试页面读取\n返回测试设置\n本页仅为演示，没有发生真实交易。");
+            "月记模拟付款页\n支付成功\n¥16.80\n商户：瑞幸咖啡\n付款方式：模拟钱包\n保持此页打开\n下拉控制中心，点「月记识别」。也可使用已配置的手势或无障碍按钮。\n下方按钮可单独验证页面读取，帮助判断快捷入口是否正常。\n直接测试页面读取\n切换模拟商户\n返回测试设置\n本页仅为演示，没有发生真实交易。");
         check(demo.amount().equals("¥ 16.80") && demo.merchant.equals("瑞幸咖啡"),"sample");
+        ProbeResult market=ProbeResult.parse("模拟付款","月记模拟付款页\n支付成功\n¥16.80\n商户：校园超市\n付款方式：模拟钱包\n切换模拟商户");
+        check(market.cents==demo.cents && market.merchant.equals("校园超市"),"same price sample switch");
         ProbeResult ali=ProbeResult.parse("支付宝","支付宝\n付款成功\n原价￥22.80\n优惠6.00元\n实付：16.80元\n收款方：校园超市");
         check(ali.cents==1680 && ali.merchant.equals("校园超市"),"actual amount");
         ProbeResult wx=ProbeResult.parse("微信支付","返回\n微信支付\n支付成功\n￥\n28.00\n商户名称\n校园食堂");

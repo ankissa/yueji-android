@@ -7,15 +7,67 @@ import java.util.*;
 
 final class TestLedger extends SQLiteOpenHelper {
     enum Result { SAVED, ALREADY_SAVED, SIMILAR }
-    TestLedger(Context c){super(c.getApplicationContext(),"quick-test.db",null,2);}
+    TestLedger(Context c){super(c.getApplicationContext(),"quick-test.db",null,3);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE entries(id TEXT PRIMARY KEY, channel TEXT, family TEXT, direction TEXT,"+
-            " cents INTEGER, category TEXT, note TEXT, happened TEXT, approx INTEGER, saved INTEGER, chat INTEGER)");
+            " cents INTEGER, category TEXT, note TEXT, happened TEXT, approx INTEGER, saved INTEGER, chat INTEGER,"+
+            " shop TEXT, manual INTEGER NOT NULL DEFAULT 0)");
+        index(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
-        if(oldVersion!=1 || newVersion!=2)throw new IllegalStateException("Unknown test database version");
-        // NULL preserves the distinction between a legacy estimate and a known non-chat source.
-        db.execSQL("ALTER TABLE entries ADD COLUMN chat INTEGER");
+        if(oldVersion<1 || oldVersion>2 || newVersion!=3)throw new IllegalStateException("Unknown test database version");
+        // NULL marks unknown chat provenance and merchants. Never train from legacy notes.
+        if(oldVersion==1)db.execSQL("ALTER TABLE entries ADD COLUMN chat INTEGER");
+        db.execSQL("ALTER TABLE entries ADD COLUMN shop TEXT");
+        db.execSQL("ALTER TABLE entries ADD COLUMN manual INTEGER NOT NULL DEFAULT 0");
+        index(db);
+    }
+    private static void index(SQLiteDatabase db){
+        db.execSQL("CREATE INDEX entries_shop ON entries(channel,family,direction,shop,manual)");
+        db.execSQL("CREATE INDEX entries_match ON entries(channel,family,direction,cents)");
+    }
+    // Confirmed rows are the only source of memory. Deleting a correction undoes it.
+    void suggest(Draft d,Set<String> shortcuts){
+        String memory=null;
+        if(!d.shopKey().isEmpty()){
+            try(Cursor c=getReadableDatabase().rawQuery(
+                    "SELECT category FROM entries WHERE channel=? AND family=? AND direction=? "+
+                    "AND shop=? AND manual=1 ORDER BY rowid DESC LIMIT 1",
+                    new String[]{d.channel,d.group,d.direction,d.shopKey()})){
+                if(c.moveToFirst())memory=c.getString(0);
+            }
+        }
+        d.recommend(memory);
+        if(shortcuts==null || d.direction.isEmpty())return;
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT category FROM entries WHERE channel=? AND family=? AND direction=? "+
+                "GROUP BY category ORDER BY count(*) DESC,max(rowid) DESC LIMIT 3",
+                new String[]{d.channel,d.group,d.direction})){
+            while(c.moveToNext())shortcuts.add(c.getString(0));
+        }
+    }
+
+    static final class Match {
+        final String when,category,note;
+        final boolean approximate;
+        Match(Cursor c){
+            when=c.getString(1);approximate=c.getInt(2)!=0;
+            category=c.getString(5);note=c.getString(6);
+        }
+    }
+    Match match;
+    private Result check(SQLiteDatabase db,Draft d,long now,boolean allowSimilar){
+        match=null;
+        try(Cursor c=db.rawQuery("SELECT id,happened,approx,saved,shop,category,note FROM entries WHERE id=? OR "+
+                "(channel=? AND family=? AND direction=? AND cents=?) ORDER BY approx ASC,rowid DESC",
+                new String[]{d.id,d.channel,d.group,d.direction,Long.toString(d.cents)})){
+            while(c.moveToNext()){
+                if(d.id.equals(c.getString(0)))return Result.ALREADY_SAVED;
+                if(!allowSimilar && match==null && !d.differentShop(c.getString(4)) &&
+                        d.similar(c.getString(1),c.getInt(2)!=0,now-c.getLong(3)))match=new Match(c);
+            }
+        }
+        return match==null?Result.SAVED:Result.SIMILAR;
     }
 
     Result save(Draft d,boolean allowSimilar){
@@ -24,21 +76,14 @@ final class TestLedger extends SQLiteOpenHelper {
         db.beginTransaction();
         try{
             long now=System.currentTimeMillis();
-            try(Cursor c=db.rawQuery("SELECT id,happened,approx,saved FROM entries WHERE id=? OR "+
-                    "(channel=? AND family=? AND direction=? AND cents=?)",
-                    new String[]{d.id,d.channel,d.group,d.direction,Long.toString(d.cents)})){
-                boolean similar=false;
-                while(c.moveToNext()){
-                    if(d.id.equals(c.getString(0)))return Result.ALREADY_SAVED;
-                    similar|=d.similar(c.getString(1),c.getInt(2)!=0,now-c.getLong(3));
-                }
-                if(similar && !allowSimilar)return Result.SIMILAR;
-            }
+            Result check=check(db,d,now,allowSimilar);
+            if(check!=Result.SAVED)return check;
             ContentValues v=new ContentValues();
             v.put("id",d.id);v.put("channel",d.channel);v.put("family",d.group);
             v.put("direction",d.direction);v.put("cents",d.cents);v.put("category",d.category);
             v.put("note",d.note);v.put("happened",d.when);v.put("approx",d.approximate);v.put("saved",now);
             v.put("chat",d.chatEstimate());
+            v.put("shop",d.shopKey());v.put("manual",d.remember());
             db.insertOrThrow("entries",null,v);
             db.setTransactionSuccessful();
             return Result.SAVED;

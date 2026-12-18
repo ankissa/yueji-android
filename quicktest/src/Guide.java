@@ -70,7 +70,7 @@ public final class Guide extends Activity {
         button(feedback,"复制诊断",false,()->{
             String report=ProbeService.report();
             if(report.isEmpty()){ProbeService.toast(this,"还没有可复制的诊断");return;}
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.4.2\n"+report));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.5.0\n"+report));
             ProbeService.toast(this,"已复制诊断");
         });
         button(feedback,"清空诊断",false,()->{ProbeService.forget();update();});
@@ -90,7 +90,8 @@ public final class Guide extends Activity {
         LinearLayout test=card(page);
         heading(test,"3   试一次付款");
         note(test,"打开模拟页，点控制中心的「月记识别」或无障碍按钮。应显示 ¥16.80 和瑞幸咖啡。");
-        note(test,"浮窗可直接确认或编辑金额、方向、时间、渠道、分类和备注。点取消不保存。");
+        note(test,"浮窗里左右滑动可选分类，点「编辑这笔」可自定义。确认保存后，同渠道、同收支的同一消费商户会沿用上次手选分类。");
+        note(test,"用模拟付款页试试。第一次改分类并保存，再识别一次，看是否显示「上次手选」。点「切换模拟商户」可测试另一家店的同额付款。");
 
         LinearLayout tap=card(page);
         heading(tap,"可选   双击背部");
@@ -99,7 +100,7 @@ public final class Guide extends Activity {
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
         note(page,"确认后记录保留在本机，可在测试账本中删除。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.4.2    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        text(page,"QuickTest   0.5.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}

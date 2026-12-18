@@ -16,7 +16,7 @@ public final class TestBook extends Activity {
     private void render(){
         LinearLayout page=page(this);
         text(page,"测试账本",25,INK,true,0);
-        note(page,"按保存顺序显示最近 100 笔，仅在本机保存。不会同步至正式版。");
+        note(page,"按保存顺序显示最近 100 笔，仅在本机保存。删除手选分类的记录会撤销对应记忆。");
         button(page,"返回",false,this::finish);
         try(TestLedger db=new TestLedger(this)){
             List<TestLedger.Row> rows=db.recent();
@@ -31,7 +31,7 @@ public final class TestBook extends Activity {
     }
     private void remove(String id){
         new AlertDialog.Builder(this).setTitle(id==null?"清空全部测试记录？":"删除这笔测试记录？")
-            .setMessage("只影响测试账本，删除后无法恢复。")
+            .setMessage("只影响测试账本及对应的分类记忆，删除后无法恢复。")
             .setNegativeButton("取消",null)
             .setPositiveButton("确认删除",(d,i)->{
                 try(TestLedger db=new TestLedger(this)){db.delete(id);}

@@ -37,10 +37,24 @@ final class DraftEditor {
         time.setClickable(true);
         time.setOnClickListener(v->pickTime());
         category=field(box,"分类",draft.category,16,InputType.TYPE_CLASS_TEXT);
+        directions.setOnCheckedChangeListener((g,id)->refreshCategory());
+        channels.setOnCheckedChangeListener((g,id)->refreshCategory());
         noteField=field(box,"备注",draft.note,80,InputType.TYPE_CLASS_TEXT);
         noteField.setHint("可选");
         button(box,"确认记入测试账本",true,()->submit(save));
         button(box,"取消",false,cancel);
+    }
+    private void refreshCategory(){
+        if(!value(category).equals(draft.category))draft.choose(value(category));
+        draft.direction=choice(directions);
+        draft.channel=choice(channels);
+        if(draft.picked)return;
+        try(TestLedger db=new TestLedger(context)){
+            db.suggest(draft,null);
+        }catch(RuntimeException unavailable){
+            draft.recommend(null);
+        }
+        category.setText(draft.category);
     }
     void dismiss(){
         if(picker!=null)picker.dismiss();
@@ -107,7 +121,8 @@ final class DraftEditor {
         if(!Draft.validTime(value(time))){time.setError("请填写有效日期和时间，如 2026-01-01 12:00:00");time.requestFocus();return;}
         if(value(category).isEmpty()){category.setError("请填写分类");category.requestFocus();return;}
         draft.direction=choice(directions);draft.channel=choice(channels);
-        draft.cents=cents;draft.category=value(category);draft.note=value(noteField);
+        draft.cents=cents;draft.note=value(noteField);
+        if(!value(category).equals(draft.category))draft.choose(value(category));
         if(!draft.when.equals(value(time)))draft.approximate=false;
         draft.when=value(time);
         save.run();

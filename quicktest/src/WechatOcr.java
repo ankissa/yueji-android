@@ -166,6 +166,13 @@ final class WechatOcr {
         String s=m.group(1)!=null?m.group(1):m.group(2);
         return s.matches("对方|我|你|您|本人|当前状态:?|.*[\\d¥*<>].*")?"":s;
     }
+    private static String shop(String text){
+        // Only an explicit, bounded detail field can supply a merchant on a payment result.
+        Matcher m=Pattern.compile("(?m)^(?>商户名称|商户全称|商户|商家名称|收款方)[:：]?\\n?([^\\n]{2,32})$").matcher(text);
+        if(!m.find())return "";
+        String name=m.group(1);
+        return m.find() || Draft.shopName(name).isEmpty()?"":name;
+    }
     ProbeResult run(){
         if(w<320 || h<w || h>w*4)return fail("O1","请使用竖屏","请全屏打开微信再试。");
         int lo=255,hi=0,header=0;
@@ -212,6 +219,6 @@ final class WechatOcr {
             return fail(direction==WechatTransfer.CONFLICT?"O3-冲突":"O3-方向","无法确认收支方向","请核对收款状态，显示完整的微信账单详情。");
         }
         if(plus)return uncertain();
-        return success("付款成功 · 金额待核对",value,"","微信付款结果",Kind.EXPENSE,"");
+        return success("付款成功 · 金额待核对",value,shop(text),"微信付款结果",Kind.EXPENSE,"");
     }
 }

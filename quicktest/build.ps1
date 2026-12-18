@@ -55,12 +55,12 @@ try {
         [IO.File]::WriteAllText((Join-Path $PWD $pass),[Guid]::NewGuid().ToString('N'))
         Invoke-ProbeStep "$Jdk/bin/keytool.exe" @('-genkeypair','-alias','probe','-keystore',$key,'-storepass:file',$pass,'-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Yueji QuickTest Only')
     }
-    $apk = 'out/Yueji-QuickTest-0.4.2.apk'
+    $apk = 'out/Yueji-QuickTest-0.5.0.apk'
     Invoke-ProbeStep "$Jdk/bin/java.exe" @('-jar',"$bt/lib/apksigner.jar",'sign','--ks',$key,'--ks-key-alias','probe','--ks-pass',"file:$pass",'--v4-signing-enabled','false','--out',$apk,"$dir/aligned.apk")
     Invoke-ProbeStep "$Jdk/bin/java.exe" @('-jar',"$bt/lib/apksigner.jar",'verify','--verbose','--print-certs',$apk)
     Invoke-ProbeStep "$bt/zipalign.exe" @('-c','-P','16','4',$apk)
     $manifest = (& "$bt/aapt2.exe" dump badging $apk) -join [Environment]::NewLine
-    if ($LASTEXITCODE -ne 0 -or !$manifest.Contains("package: name='io.github.ankissa.yueji.quicktest' versionCode='8' versionName='0.4.2'") -or $manifest.Contains('uses-permission:')) {
+    if ($LASTEXITCODE -ne 0 -or !$manifest.Contains("package: name='io.github.ankissa.yueji.quicktest' versionCode='9' versionName='0.5.0'") -or $manifest.Contains('uses-permission:')) {
         throw 'Unexpected QuickTest package, version or permissions'
     }
     Get-FileHash -LiteralPath $apk -Algorithm SHA256
