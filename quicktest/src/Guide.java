@@ -28,6 +28,7 @@ public final class Guide extends Activity {
         LinearLayout ocr=card(page);
         heading(ocr,"微信 · 本机 OCR");
         note(ocr,"打开微信转账、红包或单笔账单详情，从底部双指上滑或点控制中心「月记识别」。在聊天页请完整显示右侧卡片，收款后核对「收入 · 已收款」。");
+        note(ocr,"补记旧转账时，先保存聊天卡片，10 分钟内再识别详情并点确认。核对后可只更新原记录时间。");
         String disclosure=Build.VERSION.SDK_INT>=34?"文字不足时截取一次当前微信窗口，可能包含聊天和交易信息。":
             "文字不足时截取一次当前屏幕，可能包含聊天、通知及其他应用的浮窗。请全屏使用。";
         Switch capture=new Switch(this);
@@ -69,7 +70,7 @@ public final class Guide extends Activity {
         button(feedback,"复制诊断",false,()->{
             String report=ProbeService.report();
             if(report.isEmpty()){ProbeService.toast(this,"还没有可复制的诊断");return;}
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.4.0\n"+report));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("月记诊断","QuickTest 0.4.1\n"+report));
             ProbeService.toast(this,"已复制诊断");
         });
         button(feedback,"清空诊断",false,()->{ProbeService.forget();update();});
@@ -98,7 +99,7 @@ public final class Guide extends Activity {
         gesture=note(tap,"");
         arm=button(tap,"临时开启手势入口",false,this::toggleArm);
         note(page,"确认后记录保留在本机，可在测试账本中删除。真机反馈只需说明机型、入口、是否正确和失败提示，无需提供交易截图。");
-        text(page,"QuickTest   0.4.0    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
+        text(page,"QuickTest   0.4.1    ·    Android "+Build.VERSION.RELEASE+"    ·    "+Build.MODEL,12,MUTED,false,14);
     }
     @Override protected void onResume(){super.onResume();poll.run();}
     @Override protected void onPause(){timer.removeCallbacks(poll);super.onPause();}

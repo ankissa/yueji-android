@@ -9,6 +9,7 @@ import android.widget.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.List;
 import static io.github.ankissa.yueji.Ui.*;
 
 /** A private, short-lived editor. No transaction data goes into intents or saved state. */
@@ -129,6 +130,14 @@ public final class DraftEditor extends Activity {
         save(false);
     }
     private void confirmSimilar(){
+        if(draft.hasTransferTime()){
+            try(TestLedger db=new TestLedger(this)){
+                List<TestLedger.Candidate> options=db.candidates(draft);
+                if(!options.isEmpty()){confirmTime(options);return;}
+            }catch(android.database.SQLException e){
+                ProbeService.toast(this,"暂时无法核对原记录，请稍后重试");return;
+            }
+        }
         warning=new AlertDialog.Builder(this).setTitle("可能已经记过")
             .setMessage("测试账本有时间相近或相同的同类记录，渠道、收支和金额相同。请核对聊天和详情是否属于同一笔。")
             .setNegativeButton("不再记", (d,i)->finish())
@@ -136,6 +145,53 @@ public final class DraftEditor extends Activity {
             .setPositiveButton("仍记一笔",(d,i)->save(true)).create();
         warning.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         warning.show();
+    }
+    private void confirmTime(List<TestLedger.Candidate> options){
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFilterTouchesWhenObscured(true);
+        LinearLayout box=column(this,18);
+        scroll.addView(box);
+        heading(box,"微信转账  ·  "+draft.direction+"  ¥"+Draft.money(draft.cents));
+        String label=Draft.IN.equals(draft.direction)?"收款时间":"转账时间";
+        text(box,label+"    "+draft.when,16,GREEN,true,8);
+        note(box,"若是同一笔，只更新原记录时间。保留原分类和备注，不新增账目。");
+        boolean multiple=options.size()>1;
+        text(box,multiple?"请选择要更新的原记录":"请核对原记录",15,INK,true,14);
+        RadioGroup group=new RadioGroup(this);
+        append(box,group,4);
+        for(TestLedger.Candidate row:options){
+            RadioButton item=new RadioButton(this);
+            item.setId(View.generateViewId());
+            item.setTag(row);
+            item.setText((row.legacy?"旧版记录 · 来源不明":"聊天记录")+"  ·  "+row.category+
+                "\n原时间  "+row.when+(row.note.isEmpty()?"":"\n备注  "+row.note));
+            item.setTextColor(INK);item.setTextSize(15);
+            item.setPadding(dp(this,6),dp(this,9),0,dp(this,9));
+            group.addView(item,new RadioGroup.LayoutParams(-1,-2));
+            if(!multiple)group.check(item.getId());
+        }
+        warning=new AlertDialog.Builder(this).setTitle("更新原记录时间？").setView(scroll)
+            .setNegativeButton("取消",(dialog,i)->finish())
+            .setNeutralButton("仍记一笔",(dialog,i)->save(true))
+            .setPositiveButton("更新原时间",(dialog,i)->{
+                View selected=group.findViewById(group.getCheckedRadioButtonId());
+                if(selected!=null)updateTime((TestLedger.Candidate)selected.getTag());
+            }).create();
+        warning.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        warning.show();
+        Button update=warning.getButton(AlertDialog.BUTTON_POSITIVE);
+        update.setEnabled(!multiple);
+        group.setOnCheckedChangeListener((g,id)->update.setEnabled(id!=View.NO_ID));
+    }
+    private void updateTime(TestLedger.Candidate chosen){
+        if(saved || isFinishing() || ProbeService.locked(this))return;
+        try(TestLedger db=new TestLedger(this)){
+            saved=db.updateTime(draft,chosen);
+            ProbeService.toast(this,saved?"已更新原记录时间，未新增账目":"匹配已失效，未修改。请重新识别");
+            finish();
+        }catch(android.database.SQLException e){
+            ProbeService.toast(this,"未能更新时间，请重试");
+        }
     }
     private void save(boolean allowSimilar){
         if(saved || isFinishing() || ProbeService.locked(this))return;

@@ -279,7 +279,7 @@ final class PaymentView {
             String hint=count>1?"多张转账卡片，取最下方可见的右侧卡片。":"仅核对当前可见卡片。";
             String status=direction==WechatTransfer.RECEIVED?RECEIVED:latest.sent?"转出 · 已被接收":"转出 · 待对方收款";
             return new ProbeResult(status,"微信聊天",
-                hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title,direction.kind(),"");
+                hint+"\n聊天时间不代表转账时间，请勿与详情重复计算。",latest.amounts.iterator().next(),title,direction.chatKind(),"");
         }
         if(unknown || received || transferLabel)return fail("未确认转账方向",
             "无法确定卡片方向或只读到收款回执。请打开对应转账详情。");

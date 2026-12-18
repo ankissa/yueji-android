@@ -34,7 +34,8 @@ final class ResultPanel {
             text(box,(d.direction.isEmpty()?"收支待选":d.direction)+"  ·  "+d.category+
                 (d.note.isEmpty()?"":"  ·  "+d.note),16,INK,true,5);
             note(box,d.when);
-            if(d.approximate)text(box,"未读到完整时间，已填当前时间。补记请修改。",14,WARN,false,3);
+            if(d.chatEstimate())text(box,"暂用当前时间。保存后 10 分钟内再识别详情，可更新原时间。",14,WARN,false,3);
+            else if(d.approximate)text(box,"未读到完整时间，已填当前时间。补记请修改。",14,WARN,false,3);
             if(result.detail.contains("聊天") || result.detail.contains("右侧"))
                 note(box,"取当前可见的右侧卡片，请核对是否为目标交易。");
             if(d.direction.isEmpty())note(box,"请先选择收入或支出，再确认保存。");

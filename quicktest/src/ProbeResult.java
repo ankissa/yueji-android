@@ -11,7 +11,7 @@ final class ProbeResult {
     static final String RECEIVED="收入 · 已收款";
     static final String LOST="未找到付款窗口", EMPTY="页面文字不可读", WRONG="未识别到交易页面",
             UNSAFE="此页面不适合识别", AMOUNT="实付金额不明确", OK="识别成功";
-    enum Kind { EXPENSE, SENT, RECEIPT, PENDING, PACKET, UNSIGNED }
+    enum Kind { EXPENSE, SENT, RECEIPT, CHAT_SENT, CHAT_RECEIPT, PENDING, PACKET, UNSIGNED }
     final Kind kind;
     final String timestamp;
     final String status,channel,detail;

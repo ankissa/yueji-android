@@ -116,8 +116,8 @@ final class WechatOcr {
             long value=money(amount);
             if(value==0)return uncertain();
             if(direction==WechatTransfer.RECEIVED)
-                return success(ProbeResult.RECEIVED,value,"","微信聊天 · 自己发出的收款回执",direction.kind(),"");
-            return success(paid?"转出 · 已被接收":"转出 · 待对方收款",value,"","微信聊天 · 最下方可辨认的右侧卡片",direction.kind(),"");
+                return success(ProbeResult.RECEIVED,value,"","微信聊天 · 自己发出的收款回执",direction.chatKind(),"");
+            return success(paid?"转出 · 已被接收":"转出 · 待对方收款",value,"","微信聊天 · 最下方可辨认的右侧卡片",direction.chatKind(),"");
         }
         return incoming?fail("O5-左侧","只有左侧卡片","请显示右侧收款回执或转出卡片，或打开转账详情。"):null;
     }

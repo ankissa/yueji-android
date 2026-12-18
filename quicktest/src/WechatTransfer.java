@@ -13,6 +13,12 @@ enum WechatTransfer {
     private static final Pattern FROM=Pattern.compile("转账[-一—]?(?:来自|收到)|收到来自|收到转账|转账收入");
     private static final Pattern TO=Pattern.compile("转账[-一—]?转给");
 
+    ProbeResult.Kind chatKind(){
+        if(this==SENT)return ProbeResult.Kind.CHAT_SENT;
+        if(this==RECEIVED)return ProbeResult.Kind.CHAT_RECEIPT;
+        return kind();
+    }
+
     ProbeResult.Kind kind(){
         switch(this){
             case RECEIVED:return ProbeResult.Kind.RECEIPT;

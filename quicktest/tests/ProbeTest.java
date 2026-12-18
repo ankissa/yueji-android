@@ -92,6 +92,9 @@ public final class ProbeTest {
         paint(pixels,84,380,336,478,orange);
         ProbeResult receipt=scan(pixels,"转账","已收款","¥8.88");
         Draft chat=new Draft(receipt,now);
+        check(chat.chatEstimate() && !chat.hasTransferTime(),"OCR chat provenance");
+        check(receivedDraft.hasTransferTime() && debit.hasTransferTime() && new Draft(bill,now).hasTransferTime(),
+            "OCR transfer and bill timestamps");
         check(chat.approximate && chat.direction.equals(Draft.IN) && chat.when.equals("2026-03-01 15:42:00"),"chat fallback");
         check(chat.similar(receivedDraft.when,false,1500) && receivedDraft.similar(chat.when,true,1500),"chat vs detail");
         check(!chat.similar(receivedDraft.when,false,600001),"expire weak hints");
@@ -121,6 +124,32 @@ public final class ProbeTest {
             fromChat.merchant.equals("测试甲") && fromChat.status.contains("已被接收"),"outgoing plus receipt");
         String detail="返回|测试甲已收款|¥|2.30|转账时间|"+time+"|收款时间|"+collected+"|账单详情";
         ProbeResult fromDetail=page(wx,true,detail);
+        java.time.LocalDateTime savedAt=java.time.LocalDateTime.of(2026,3,1,15,42);
+        Draft original=new Draft(fromChat,savedAt), correction=new Draft(fromDetail,savedAt);
+        check(original.chatEstimate() && !original.hasTransferTime(),"text chat provenance");
+        check(correction.hasTransferTime() && !correction.chatEstimate(),"text transfer provenance");
+        check(original.direction.equals(correction.direction) && correction.when.equals("2025-03-02 09:05:08"),
+            "old outgoing transfer uses sent time");
+        check(correction.similar(original.when,true,600000L) && !correction.similar(original.when,true,600001L)
+            && !correction.similar(original.when,true,-1L),"check elapsed save age");
+        original.category="礼物";original.note="保留这条备注";
+        check(original.chatEstimate(),"category and note edits allowed");
+        original.approximate=false;
+        check(!original.chatEstimate() && !original.hasTransferTime(),"manual time not replaced");
+        correction.cents++;
+        check(!correction.hasTransferTime(),"edited price");
+        correction.cents--;
+        correction.direction=Draft.IN;
+        check(!correction.hasTransferTime(),"edited direction");
+        correction.direction=Draft.OUT;
+        correction.channel="支付宝";
+        check(!correction.hasTransferTime(),"edited channel");
+        correction.channel="微信";correction.when="2025-01-01 12:00:00";
+        check(!correction.hasTransferTime(),"edited detail time");
+        for(String bad:new String[]{"","2025年2月29日 08:00:00","2025-01-01 08:00"}){
+            Draft missing=new Draft(new ProbeResult("转出","微信转账详情","",200,"",ProbeResult.Kind.SENT,bad),savedAt);
+            check(missing.approximate && !missing.chatEstimate() && !missing.hasTransferTime(),"invalid time not a chat");
+        }
         check(fromDetail.cents==fromChat.cents && fromDetail.merchant.equals(fromChat.merchant) &&
             fromDetail.channel.equals("微信转账详情"),"two views of the same transfer");
         check(fromDetail.detail.contains("09:05:08") && !fromDetail.detail.contains("09:06:20"),"not receipt time");
@@ -256,6 +285,7 @@ public final class ProbeTest {
             check(!v.needsImage(ProbeResult.failure(s,wx,"")),"preserve stop");
         }
         Draft packet=new Draft(page(wx,true,"测试的红包|1个红包共1.20元"),now);
+        check(!packet.chatEstimate() && !packet.hasTransferTime(),"packet outside correction");
         check(packet.direction.isEmpty() && !packet.valid() && packet.category.equals("红包"),"choose direction");
         packet.direction=Draft.IN;
         check(packet.valid(),"confirmed direction");
