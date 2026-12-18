@@ -34,10 +34,49 @@ public final class ProbeService extends AccessibilityService {
     private int window;
     private boolean capturing,checkSafety,imageBlocked;
     private ResultPanel panel;
+    private boolean trackingEditor;
+    private final Runnable expire=()->{panelStatus("预览超时");clear();};
+    void extendPreview(){
+        main.removeCallbacks(expire);
+        main.postDelayed(expire,120000);
+    }
+
+    // A focused editor can become the active accessibility window. While editing
+    // only, check the id of the application behind it, without reading its nodes.
+    void trackEditor(boolean enable){
+        if(trackingEditor==enable)return;
+        try{setWindowTracking(enable);}
+        catch(RuntimeException e){if(enable)throw e;}
+    }
+    private void setWindowTracking(boolean enable){
+        int flag=AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        AccessibilityServiceInfo info=getServiceInfo();
+        if(info==null)return;
+        if(enable && (info.flags & flag)!=0)return;
+        info.flags=enable?info.flags|flag:info.flags&~flag;
+        setServiceInfo(info);
+        trackingEditor=enable;
+    }
+    private boolean walletBehindEditor(){
+        java.util.List<AccessibilityWindowInfo> windows=getWindows();
+        try{
+            for(AccessibilityWindowInfo w:windows){
+                if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION)return w.getId()==window;
+            }
+            return false;
+        }finally{for(AccessibilityWindowInfo w:windows)w.recycle();}
+    }
     // Main thread only. No platform exception messages, node content, names or amounts.
     private static final java.util.ArrayDeque<String> reports=new java.util.ArrayDeque<>();
     static String report(){return String.join("\n",reports);}
     static void forget(){reports.clear();}
+    // Call only with fixed labels. Never log a note, timestamp, id or exception.
+    void panelStatus(String status){
+        if(reports.isEmpty())return;
+        String line=reports.removeLast();
+        int start=line.indexOf(" · 浮窗");
+        reports.addLast((start<0?line:line.substring(0,start))+" · 浮窗"+status);
+    }
     private int attempts,visited,visible,skipped,descriptions,labels,missing;
     private boolean retried,extraViews;
     private String app,amountInfo,stop;
@@ -121,6 +160,7 @@ public final class ProbeService extends AccessibilityService {
         main.removeCallbacksAndMessages(null);
         extra(false);
         if(panel!=null){panel.close();panel=null;}
+        try{trackEditor(false);}catch(RuntimeException ignored){}
     }
     static boolean locked(Context c){
         return c.getSystemService(KeyguardManager.class).isKeyguardLocked() ||
@@ -316,6 +356,7 @@ public final class ProbeService extends AccessibilityService {
         AccessibilityNodeInfo root=null;
         try{
             if(panel==null || live!=this || locked(this))return false;
+            if(panel.editing())return walletBehindEditor();
             root=getRootInActiveWindow();
             return root!=null && !root.isPassword() && root.getWindowId()==window &&
                 app.equals(ProbeResult.channel(String.valueOf(root.getPackageName()),Sample.visible));
@@ -323,7 +364,13 @@ public final class ProbeService extends AccessibilityService {
         finally{if(root!=null)root.recycle();}
     }
     private void guardPanel(){
-        if(!previewActive()){clear();return;}
+        if(!previewActive()){
+            boolean editing=panel!=null && panel.editing();
+            panelStatus(editing?"编辑窗口失效":"原窗口失效");
+            clear();
+            if(editing && !locked(this))toast(this,"无法确认原页面，编辑已取消，未保存");
+            return;
+        }
         main.postDelayed(this::guardPanel,450);
     }
     private void show(ProbeResult result) {
@@ -345,9 +392,10 @@ public final class ProbeService extends AccessibilityService {
         try{
             panel=new ResultPanel(this,result,via,elapsed(),this::clear);
             if(result.cents>0)main.postDelayed(this::guardPanel,450);
-            main.postDelayed(this::clear,result.cents>0?45000:20000);
+            main.postDelayed(expire,result.cents>0?45000:20000);
         }catch(RuntimeException e){
             clear();
+            panelStatus("显示失败");
             toast(this,via+"已触发 · "+result.status+"，系统未显示结果浮窗");
         }
     }

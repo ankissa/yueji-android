@@ -5,70 +5,242 @@ import android.graphics.PixelFormat;
 import android.view.*;
 import android.widget.*;
 import java.time.LocalDateTime;
+import java.util.List;
 import static io.github.ankissa.yueji.Ui.*;
 
-/** Non-focusable preview keeps the wallet in front. Only an explicit tap opens the editor. */
+/** Keep all decisions in the same secure accessibility window. No Activity handoff. */
 final class ResultPanel {
+    private final ProbeService service;
+    private final Runnable close;
     private final WindowManager wm;
+    private final WindowManager.LayoutParams layout;
     private final ScrollView scroll;
+    private final LinearLayout box;
+    private final Context c;
+    private final Draft draft;
+    private final String source;
     private boolean closed;
+    private DraftEditor editor;
 
     ResultPanel(ProbeService service,ProbeResult result,String via,long ms,Runnable close){
-        Context c=new ContextThemeWrapper(service,android.R.style.Theme_Material_Light_NoActionBar);
+        this.service=service;
+        this.close=close;
+        c=new ContextThemeWrapper(service,android.R.style.Theme_Material_Light_NoActionBar);
         wm=service.getSystemService(WindowManager.class);
         scroll=new ScrollView(c);
         scroll.setBackground(rounded(c,WHITE,22));
+        scroll.setOnKeyListener((v,key,event)->{
+            if(key!=KeyEvent.KEYCODE_BACK)return false;
+            if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled())close.run();
+            return true;
+        });
         scroll.setFilterTouchesWhenObscured(true);
-        LinearLayout box=column(c,20);
+        box=column(c,20);
         scroll.addView(box);
-        boolean ok=result.cents>0;
-        text(box,"月记  /  测试账本     "+via+" · "+ms+" ms",13,GREEN,true,0);
-        note(box,result.channel+(ok && !result.channel.contains("OCR")?" · 文字识别":""));
-        text(box,result.status,19,ok?INK:WARN,true,10);
-        if(ok)text(box,result.amount(),32,GREEN,true,4);
-        if(!ok || result.kind==ProbeResult.Kind.PENDING){
-            note(box,ok?"对方还没收款，请等交易完成再记账。":result.detail);
-            button(box,"关闭",true,close);
-        }else{
-            Draft d=new Draft(result,LocalDateTime.now());
-            text(box,(d.direction.isEmpty()?"收支待选":d.direction)+"  ·  "+d.category+
-                (d.note.isEmpty()?"":"  ·  "+d.note),16,INK,true,5);
-            note(box,d.when);
-            if(d.chatEstimate())text(box,"暂用当前时间。保存后 10 分钟内再识别详情，可更新原时间。",14,WARN,false,3);
-            else if(d.approximate)text(box,"未读到完整时间，已填当前时间。补记请修改。",14,WARN,false,3);
-            if(result.detail.contains("聊天") || result.detail.contains("右侧"))
-                note(box,"取当前可见的右侧卡片，请核对是否为目标交易。");
-            if(d.direction.isEmpty())note(box,"请先选择收入或支出，再确认保存。");
-            if(d.valid())button(box,"确认记入测试账本",true,()->{
-                if(closed || !service.previewActive())return;
-                try(TestLedger db=new TestLedger(c)){
-                    TestLedger.Result state=db.save(d,false);
-                    if(state==TestLedger.Result.SIMILAR){
-                        edit(service,d,true,close);
-                        return;
-                    }
-                    close.run();
-                    ProbeService.toast(c,state==TestLedger.Result.SAVED?"已记入测试账本":"本次已保存");
-                }catch(RuntimeException e){ProbeService.toast(c,"未能保存，请重试");}
-            });
-            button(box,d.direction.isEmpty()?"选择收支并编辑":"编辑这笔",!d.valid(),()->edit(service,d,false,close));
-            button(box,"取消",false,close);
-        }
         int width=Math.min(dp(c,368),c.getResources().getDisplayMetrics().widthPixels-dp(c,32));
-        WindowManager.LayoutParams lp=new WindowManager.LayoutParams(width,-2,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        layout=new WindowManager.LayoutParams(width,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT);
-        lp.gravity=Gravity.CENTER;
-        wm.addView(scroll,lp);
+        layout.gravity=Gravity.CENTER;
+        layout.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN;
+        source=result.channel+(result.cents>0 && !result.channel.contains("OCR")?" · 文字识别":"");
+        if(result.cents<=0 || result.kind==ProbeResult.Kind.PENDING){
+            draft=null;
+            header(result.status,via,ms);
+            if(result.cents>0)text(box,result.amount(),32,GREEN,true,4);
+            note(box,result.cents>0?"对方还没收款，请等交易完成再记账。":result.detail);
+            button(box,"关闭",true,close);
+        }else{
+            draft=new Draft(result,LocalDateTime.now());
+            if(!offerTime())preview(result,via,ms);
+        }
+        wm.addView(scroll,layout);
     }
-    private void edit(ProbeService service,Draft draft,boolean similar,Runnable close){
-        if(closed || !service.previewActive())return;
+
+    private void header(String title,String via,long ms){
+        text(box,"月记  /  测试账本     "+via+" · "+ms+" ms",13,GREEN,true,0);
+        note(box,source);
+        text(box,title,19,draft==null?WARN:INK,true,10);
+    }
+    private void preview(ProbeResult result,String via,long ms){
+        header(result.status,via,ms);
+        text(box,result.amount(),32,GREEN,true,4);
+        text(box,(draft.direction.isEmpty()?"":draft.direction+"  ·  ")+draft.category+
+            (draft.note.isEmpty()?"":"  ·  "+draft.note),16,INK,true,5);
+        note(box,draft.when);
+        if(draft.chatEstimate()){
+            service.panelStatus("聊天待确认");
+            text(box,"暂用当前时间。保存后 10 分钟内再识别详情，可更新原时间。",14,WARN,false,3);
+            note(box,"取当前可见的右侧卡片，请核对是否为目标交易。");
+        }else if(draft.approximate){
+            service.panelStatus("无完整时间");
+            text(box,"未读到完整时间，已填当前时间。补记请修改。",14,WARN,false,3);
+        }else if(draft.hasTransferTime()){
+            service.panelStatus("无可更新时间");
+            note(box,"没有找到 10 分钟内可更新时间的同额聊天记录。请先核对测试账本。");
+        }
+        RadioGroup choices=null;
+        if(draft.direction.isEmpty()){
+            choices=DraftEditor.options(box,"请选择收支方向",new String[]{Draft.OUT,Draft.IN},"");
+        }
+        Button confirm=button(box,"确认记入测试账本",true,()->save(false));
+        if(choices!=null){
+            confirm.setEnabled(false);
+            confirm.setAlpha(.45f);
+            choices.setOnCheckedChangeListener((group,id)->{
+                draft.direction=DraftEditor.choice(group);
+                confirm.setEnabled(draft.valid());
+                confirm.setAlpha(draft.valid()?1f:.45f);
+                service.extendPreview();
+            });
+        }
+        button(box,"编辑这笔",false,this::edit);
+        button(box,"取消",false,close);
+    }
+
+    private boolean active(){
+        if(closed)return false;
+        if(!service.previewActive()){
+            close.run();
+            ProbeService.toast(c,"原页面已切换，本次未保存");
+            return false;
+        }
+        return true;
+    }
+    private void reset(){
+        box.removeAllViews();
+        scroll.scrollTo(0,0);
+    }
+    boolean editing(){return editor!=null;}
+    private void edit(){
+        if(!active())return;
+        DraftEditor form=new DraftEditor(c,draft);
+        LinearLayout fields=column(c,0);
+        form.render(fields,()->save(false),close);
+        try{
+            service.trackEditor(true);
+            layout.flags&=~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            wm.updateViewLayout(scroll,layout);
+        }catch(RuntimeException e){
+            layout.flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            service.trackEditor(false);
+            service.panelStatus("编辑不可用");
+            ProbeService.toast(c,"无法打开编辑表单，仍可在此核对或取消");
+            return;
+        }
+        editor=form;
+        service.panelStatus("编辑中");
+        reset();
+        append(box,fields,0);
+        service.extendPreview();
+    }
+    private void save(boolean allowSimilar){
+        if(!active())return;
+        if(!draft.valid()){ProbeService.toast(c,"请检查金额、收支、时间和分类");return;}
+        TestLedger.Result state;
+        try(TestLedger db=new TestLedger(c)){
+            state=db.save(draft,allowSimilar);
+        }catch(RuntimeException e){
+            service.panelStatus("保存失败");
+            ProbeService.toast(c,"未能保存，请重试");return;
+        }
+        if(state==TestLedger.Result.SIMILAR){
+            // Keep the focused window and its original-app guard during review.
+            // Dropping focus here can leave the overlay as the active root.
+            if(editor!=null){
+                editor.dismiss();
+                c.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(scroll.getWindowToken(),0);
+            }
+            service.extendPreview();
+            if(!offerTime())duplicate();
+            return;
+        }
         close.run();
-        DraftEditor.open(service,draft,similar);
+        service.panelStatus("已保存");
+        ProbeService.toast(c,state==TestLedger.Result.SAVED?"已记入测试账本":"本次已保存");
+    }
+    private void duplicate(){
+        reset();
+        service.panelStatus("重复待核对");
+        heading(box,"可能已经记过");
+        text(box,draft.channel+" · "+draft.direction+"  ¥"+Draft.money(draft.cents),20,GREEN,true,8);
+        note(box,draft.when);
+        note(box,"测试账本里已有相似记录。只有确定是另一笔交易时才继续。");
+        button(box,"不再记",true,close);
+        button(box,"返回编辑",false,this::edit);
+        button(box,"仍记一笔",false,()->save(true));
+    }
+
+    /** Read only. Run as soon as a timestamped detail is recognized, before any insert. */
+    private boolean offerTime(){
+        if(!draft.hasTransferTime())return false;
+        List<TestLedger.Candidate> options;
+        try(TestLedger db=new TestLedger(c)){
+            options=db.candidates(draft);
+        }catch(RuntimeException e){
+            reset();
+            heading(box,"暂时无法核对原记录");
+            note(box,"本次未写入。请关闭后重新识别。");
+            button(box,"关闭",true,close);
+            return true;
+        }
+        if(options.isEmpty())return false;
+        reset();
+        service.panelStatus("时间待核对");
+        heading(box,"更新原记录时间？");
+        note(box,source);
+        text(box,"微信转账  ·  "+draft.direction+"  ¥"+Draft.money(draft.cents),20,INK,true,6);
+        String label=Draft.IN.equals(draft.direction)?"收款时间":"转账时间";
+        text(box,label+"  "+draft.when,16,GREEN,true,8);
+        note(box,"若是同一笔，只更新原时间，保留原分类和备注。");
+        boolean multiple=options.size()>1;
+        text(box,multiple?"请选择要更新的原记录":"请核对原记录",15,INK,true,12);
+        RadioGroup group=new RadioGroup(c);
+        append(box,group,4);
+        for(TestLedger.Candidate row:options){
+            RadioButton item=new RadioButton(c);
+            item.setId(View.generateViewId());
+            item.setTag(row);
+            item.setText((row.legacy?"旧版记录 · 来源不明":"聊天记录")+"  ·  "+row.category+
+                "\n原时间  "+row.when+(row.note.isEmpty()?"":"\n备注  "+row.note));
+            item.setTextColor(INK);item.setTextSize(15);
+            item.setPadding(dp(c,6),dp(c,9),0,dp(c,9));
+            group.addView(item,new RadioGroup.LayoutParams(-1,-2));
+            if(!multiple)group.check(item.getId());
+        }
+        Button update=button(box,"更新原时间",true,()->{
+            View selected=group.findViewById(group.getCheckedRadioButtonId());
+            if(selected!=null)updateTime((TestLedger.Candidate)selected.getTag());
+        });
+        update.setEnabled(!multiple);
+        update.setAlpha(multiple?.45f:1f);
+        group.setOnCheckedChangeListener((g,id)->{
+            update.setEnabled(id!=View.NO_ID);
+            update.setAlpha(update.isEnabled()?1f:.45f);
+            service.extendPreview();
+        });
+        button(box,"取消",false,close);
+        button(box,"编辑这笔",false,this::edit);
+        button(box,"仍记一笔",false,()->save(true));
+        return true;
+    }
+    private void updateTime(TestLedger.Candidate chosen){
+        if(!active())return;
+        boolean updated;
+        try(TestLedger db=new TestLedger(c)){
+            updated=db.updateTime(draft,chosen);
+        }catch(RuntimeException e){
+            ProbeService.toast(c,"未能更新时间，请重试");return;
+        }
+        close.run();
+        service.panelStatus(updated?"时间已更新":"匹配已失效");
+        ProbeService.toast(c,updated?"已更新原记录时间，未新增账目":"匹配已失效，未修改。请重新识别");
     }
     void close(){
         closed=true;
+        if(editor!=null)editor.dismiss();
         try{wm.removeViewImmediate(scroll);}catch(IllegalArgumentException ignored){}
     }
 }
