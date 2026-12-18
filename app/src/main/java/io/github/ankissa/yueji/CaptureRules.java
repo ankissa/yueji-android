@@ -1,9 +1,52 @@
 package io.github.ankissa.yueji;
 
+import java.util.function.Consumer;
+
 /** Pure rules shared by the Android listeners and the offline regression suite. */
 final class CaptureRules {
     private static String clean(CharSequence v){
         return v==null||v.length()>2048?"":v.toString().trim();
+    }
+    static final class Notice {
+        final String text;
+        private final String context;
+        Notice(String text,String context){this.text=text;this.context=context;}
+        void process(String source,long time,String event,Consumer<Payment> save,Consumer<String> log){
+            Payment payment=null;
+            String reason="";
+            try{
+                if("ali".equals(source)&&!context.isEmpty())reason=Payment.skipReason(source,context);
+                if(reason.isEmpty()&&!text.isEmpty()){
+                    payment=Payment.parse(source,text,time,event);
+                    if(payment==null)reason=Payment.skipReason(source,text);
+                }
+            }catch(RuntimeException e){log.accept("识别失败，请核对账单");return;}
+            if(payment!=null)save.accept(payment);
+            else if(!reason.isEmpty())log.accept(reason);
+            else if(Payment.has(text,"支付|付款|扣款|续费|代扣|扣费|消费|转账|收款|红包|支出"))
+                log.accept("未识别到已完成的单笔交易");
+        }
+    }
+    // Keep alternative representations for filtering only. Combining their amounts could
+    // confuse a truncated preview, an expanded receipt and its original price.
+    static Notice capture(String title,String big,CharSequence[] lines,String body,String sub,
+                          String bigTitle,String summary){
+        String text=notification(title,big,lines,body,sub);
+        StringBuilder extra=new StringBuilder();
+        for(String part:new String[]{bigTitle,summary,title,sub,body,big})
+            if(!part.isEmpty()&&!text.contains(part))extra.append(part).append('\n');
+        if(lines!=null && lines.length<=16 && (!big.isEmpty()||text.isEmpty())){
+            int size=0;
+            for(CharSequence line:lines){
+                String part=clean(line);
+                size+=part.length();
+                if(size>3072)break;
+                extra.append(part).append('\n');
+            }
+        }
+        // A short summary may have already suppressed the expanded body in notification().
+        if(text.isEmpty()&&Payment.summary(body))return new Notice("",body);
+        return new Notice(text,extra.length()==0?"":extra.append(text).toString());
     }
     static String notification(String title,String big,CharSequence[] lines,String body,String sub){
         String primary=clean(big);

@@ -82,7 +82,8 @@ final class Payment {
     }
     // Check aggregates before looking for a single amount. A dated receipt may also say 昨日.
     static boolean summary(String text) {
-        String s=text.replaceAll("\\s+","");
+        String s=text.replaceAll("[\\s\\u3000\\u200b]+","");
+        if(has(s,"(?:昨日|昨天|上周|上月)(?:的)?(?:银行|信用|储蓄|借记)?卡账单|卡账单(?:已出|已生成|出炉|已送达|来了)"))return true;
         if(has(s,"(?:收支|交易|账单|消费|支出|支付|付款)(?:统计|汇总|小结|总结|总额|总计|总金额)|总支出|总消费|累计支出|共(?:计)?\\d+笔|(?:日报|周报|月报|日账单|周账单|月账单)|(?:每日|每周|每月|昨日|昨天|上周|上月)(?:总结|小结|回顾|收支|账单)")) return true;
         if(!has(s,"昨日|昨天|上周|本周|上月|本月|今日|今天|本日|上个?星期|近[七7]天"))return false;
         if(has(s,"(?:共计?|累计|合计|一共|总共)(?:支付|消费|支出|花费|花了|付款|交易)|(?:支付|支出|消费|付款)(?:合计|共计|总计|了?\\d+笔)"))return true;
@@ -90,16 +91,38 @@ final class Payment {
         return has(s,"(?:昨日|昨天|上周|本周|上月|本月|上个?星期|近[七7]天).{0,32}(?:支付金额|已支付|支付了|支付[:¥￥\\d]|消费|支出|花费|花了|付款金额|已付款|付款了)");
     }
     private static final String DEBIT="(?:自动(?:付款|支付|扣款|扣费|续费|代扣)|免密(?:支付|付款|扣款)|代扣(?:款)?|扣费|续费)";
+    private static final String COMPLETED="支付成功|付款成功|扣款成功|消费成功|成功支付|成功付款|已支付|已付款|已扣款|完成支付|交易成功|向[^,\\n]{1,40}(?:支付|付款)了";
+    private static boolean completedDebit(String compact) {
+        return has(compact,"(?:已(?:成功)?(?:通过|完成)?|成功)"+DEBIT+"|"+DEBIT+"(?:成功|已成功|已完成|完成|了)|已(?:成功)?向[^,。]{1,30}自动(?:付款|支付)");
+    }
+    // Fixed labels only. Never copy notification content into the diagnostic log.
+    static String skipReason(String source,String text) {
+        if(summary(text))return "已跳过收支汇总";
+        if(!"ali".equals(source))return "";
+        String s=normalize(text).replaceAll("[\\s\\u3000\\u200b]+","");
+        boolean total=has(s,"(?:交易|消费|支付|支出|付款)(?:金额)?(?:共计|合计|累计)");
+        boolean completed=has(s,COMPLETED)||completedDebit(s);
+        if(total && (!completed||has(s,"昨日|昨天|本周|上周|本月|上月|其中|账单|共\\d+笔")))return "已跳过收支汇总";
+        // An offer can quote a hypothetical successful payment. A discount on an actual receipt
+        // is not evidence of an ad by itself.
+        if(has(s,"限量(?:发放|领取|抢)|赶快来?抢|快来(?:抢|领)|(?:立即|点击|前往)(?:领|抢)|抢红包|领红包|领券|抽奖|营销|【广告】|广告推广|支付满|(?:支付|付款)成功后(?:可|有|即|享|领|得)"))
+            return "已跳过营销广告";
+        if(has(s,"最高(?:可)?(?:获?得|领|享|省|减|立减|返|抵|有|抢|达|赢|优惠|¥?\\d)|优惠活动|满\\d+(?:元)?减")
+                && !(completed && PAID.matcher(s).find()))return "已跳过营销广告";
+        if(has(s,"到店.{0,10}立减|支付立减|红包(?:限时|发放|福利|待领)|限时(?:优惠|领取)|可享|优惠券领取")
+                && !completed)return "已跳过营销广告";
+        return "";
+    }
     void applyTransferSetting(boolean enabled){
         if(enabled&&transfer)reason="";
     }
     static Payment parse(String source,String text,long received,String event) {
         if(text==null || text.length()>4096 || source.isEmpty()) return null;
         String s=normalize(text);
-        if(summary(s))return null;
+        if(!skipReason(source,s).isEmpty())return null;
         String compact=s.replaceAll("\\s+","");
         if(has(compact,"(?:将|即将|预计|计划|预定|下次|待|准备|拟|尚未|未)(?:于.{0,16})?(?:为你|为您|发起|进行)?(?:自动|免密)?(?:代扣|扣款|扣费|续费|付款|支付)|(?:自动|免密)?(?:代扣|扣款|扣费|续费|付款|支付)(?:中|即将|未完成|未扣款|申请中)|签约成功|(?:自动|免密).{0,6}(?:已开通|开通成功|已签约|已解约)|(?:扣款|扣费|续费)前提醒|暂未扣款|未扣费"))return null;
-        boolean debit=has(compact,"(?:已(?:成功)?(?:通过|完成)?|成功)"+DEBIT+"|"+DEBIT+"(?:成功|已成功|已完成|完成|了)|已(?:成功)?向[^,。]{1,30}自动(?:付款|支付)");
+        boolean debit=completedDebit(compact);
         if(!debit && !has(compact,"已扣款|已付款|已支付|扣款成功|支付成功|付款成功")
                 && has(compact,DEBIT+"提醒|扣款提醒|自动扣款计划|续费通知.{0,12}到期|(?:明天|明日|即将|预计|下次|将从|将为).{0,24}(?:扣款|扣费|代扣|续费|自动付款)"))return null;
         if(has(compact,"(?:取消|关闭|开通|解约|签约|未完成|尚未完成|未能|未能成功)(?:了|您的|该)?"+DEBIT+"|"+DEBIT+"(?:已取消|关闭|签约|开通|解约|未成功|未完成)|未成功扣款"))return null;
@@ -108,7 +131,14 @@ final class Payment {
         boolean page=source.endsWith("Page"), official=source.endsWith("Wx");
         boolean wallet=source.startsWith("wx")||source.startsWith("ali");
         boolean other=has(s,"退[款回]|退货|退还|冲正|撤销|转账|转入|转出|收款成功|成功收款|收款金额|收款到账|已收款|已存入零钱|收到|收入|入账|到账|还款|红包|充值|提现|取现|汇款|还贷");
-        boolean success=debit||has(s,"支付成功|付款成功|扣款成功|消费成功|成功支付|成功付款|已支付|已付款|已扣款|完成支付|支付凭证|付款凭证|付款金额|支付金额|交易成功|向[^,\\n]{1,40}(?:支付|付款)了");
+        boolean completed=debit||has(s,COMPLETED);
+        boolean success=completed||has(s,"支付凭证|付款凭证|付款金额|支付金额");
+        if("ali".equals(source)&&!completed){
+            // A bare amount next to 支付/支出/红包 is common in promotions, not a receipt.
+            boolean receipt=has(s,"支付凭证|付款凭证|收款方|交易单号|订单号|流水号|交易商户|商户名称|商户[: ]|付款方式|支付方式|实付|实际支付");
+            boolean movement=has(s,"退款|退回|退还|冲正|撤销|转账|转入|转出|收款成功|成功收款|已收款|入账|到账|还款|充值|提现|汇款|还贷|收到.{0,32}红包|(?:发出|发送)红包");
+            if(!receipt&&!movement)return null;
+        }
         if(page && !has(s,"^(?:支付成功|付款成功|已支付成功|交易成功)(?:\\s|$|¥)")) return null;
         if(!other && !success && !has(s,"消费|支出|扣款|实付|支付人民币|支付\\s*[¥\\d]")) return null;
         if(official && !has(s,"尾号|账户|储蓄卡|信用卡|借记卡|动账|交易提醒|消费提醒")) return null;

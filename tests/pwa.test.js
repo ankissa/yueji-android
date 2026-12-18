@@ -58,7 +58,7 @@ async function test(engine, url) {
     await p.locator('#dismiss').tap();
     await tap('nav3');
     await p.waitForFunction(()=>document.querySelector('#updates')?.textContent.includes('可离线使用'));
-    assert.match(await p.textContent('main'),/1\.7\.0/);
+    assert.match(await p.textContent('main'),/1\.7\.1/);
     await tap('feedback');
     assert.match(await p.textContent('#sheet'),/leaf5565854@gmail\.com/);
     await tap('close');

@@ -43,6 +43,7 @@ public class AutoBookTest {
         pending(b,0);
     }
     public static void main(String[] args)throws Exception {
+        alipayNotifications();
         extended();
         for(String src:new String[]{"ali","wx"}){
             for(String msg:new String[]{"已自动付款9.90元","已自动扣款9.90元","自动续费成功 9.90元","免密支付成功 ¥9.90",
@@ -152,6 +153,65 @@ public class AutoBookTest {
         notifications();
     }
 
+    static void skipped(CaptureRules.Notice notice,String expected){
+        List<String> log=new ArrayList<>();
+        notice.process("ali",T,"demo",p->{throw new AssertionError("unexpected ledger write: "+p.amount);},log::add);
+        assert log.equals(Collections.singletonList(expected)):log;
+    }
+    static void alipayNotifications() throws Exception {
+        String summary="已跳过收支汇总",ad="已跳过营销广告";
+        String card="昨日卡账单已出，其中支付宝交易共计9.99元";
+        String offer="碰一下支付最高6元红包限量发放";
+        String call="周末到店碰一下支付立减，赶快来抢吧～";
+        skipped(CaptureRules.capture("银行卡支出提醒","",null,card,"","",""),summary);
+        skipped(CaptureRules.capture(offer,"",null,call,"","",""),ad);
+        skipped(CaptureRules.capture("支付宝","支付成功99元",null,"昨日支付金额99元","","",""),summary);
+        for(String msg:new String[]{"银行卡账单已出，交易共计￥9.99","支付宝交易共计9.99元","消费合计9.99元",
+                "昨日卡账单已出，其中支付宝交易共计9.99\n元","昨日信用卡账单，支付金额9.99元"}){
+            skipped(CaptureRules.capture("银行卡支出提醒","",null,msg,"","",""),summary);
+            assert Payment.parse("ali",msg,T,"demo")==null:msg;
+        }
+        for(String msg:new String[]{"到店支付最高立减10元","到店立减6元","最高可得6元红包","优惠活动：支付6元",
+                "支付成功后可领6元红包","限量发放 6 元红包","赶快来抢吧，支付金额6元"}){
+            skipped(CaptureRules.capture("支付宝","",null,msg,"","",""),ad);
+            assert Payment.parse("ali",msg,T,"demo")==null:msg;
+        }
+        // Each alternate field must veto even when the selected body looks like a payment.
+        for(String marker:new String[]{card,offer}){
+            String label=marker.equals(card)?summary:ad;
+            String text="支付金额9.99元 商户：示例商店";
+            skipped(CaptureRules.capture(marker,text,null,"","","",""),label);
+            skipped(CaptureRules.capture("支付宝",text,null,marker,"","",""),label);
+            skipped(CaptureRules.capture("支付宝",text,null,"",marker,"",""),label);
+            skipped(CaptureRules.capture("支付宝",marker,null,text,"","",""),label);
+            skipped(CaptureRules.capture("支付宝",text,null,"","",marker,""),label);
+            skipped(CaptureRules.capture("支付宝",text,null,"","","",marker),label);
+            skipped(CaptureRules.capture("支付宝",text,new String[]{marker},"","","",""),label);
+            skipped(CaptureRules.capture("支付宝","",new String[]{marker,text},"","","",""),label);
+        }
+        for(String weak:new String[]{"支付 6元","支出6元","支付宝红包 6元","支付金额6元","银行卡支出提醒\n支付宝交易9.99元"})
+            assert Payment.parse("ali",weak,T,"demo")==null:weak;
+        String[] valid={"碰一下支付成功，实付6元","原价20元，优惠6元，实付14元，支付成功",
+            "自动扣款成功9.99元","昨日23:58自动扣款成功9.99元","红包到账6元",
+            "到店支付立减6元，支付成功，实付14元","交易成功，消费合计9.99元",
+            "支付成功，优惠活动已减6元，实付14元","支付成功9元，商户：校园广告打印店"};
+        long[] amounts={600,1400,999,999,600,1400,999,1400,900};
+        for(int i=0;i<valid.length;i++){
+            List<Payment> received=new ArrayList<>();
+            CaptureRules.capture("支付宝","",null,valid[i],"","","").process("ali",T,"demo",
+                received::add,reason->{throw new AssertionError(reason);});
+            assert received.size()==1:valid[i];
+            Payment payment=received.get(0);
+            assert payment.amount==amounts[i]:valid[i];
+            payment.applyTransferSetting(true);
+            AutoBook book=new AutoBook("");
+            ReceiptResult r=book.accept(payment,T);
+            boolean review=valid[i].startsWith("红包到账");
+            assert r.pending==review:valid[i];
+            total(book,review?0:1,review?0:amounts[i]);pending(book,review?1:0);
+        }
+        System.out.println("PASS Alipay card summaries, ads, diagnostic-only skips, alternate fields, real payments and red packet review");
+    }
     static void extended() throws Exception {
         String lines=CaptureRules.notification("支付宝","",new String[]{"商户：视频会员","9.90元","支付方式：花呗"},"查看详情","已自动付款");
         Payment charge=parse("ali",lines,1);

@@ -133,17 +133,11 @@ final class LedgerStore extends LedgerTransactions {
             prefs.edit().putString("log",list.toString()).putString("last",status).putLong("at",now).apply();
         }catch(JSONException ignored){}
     }
-    void receive(String source,String text,long time,String event) {
+    void receive(String source,CaptureRules.Notice notice,long time,String event) {
         if(!allowed(source)) return;
         worker.execute(()-> {
             if(!allowed(source))return;
-            Payment p;
-            try{p=Payment.parse(source,text,time,event);}
-            catch(RuntimeException e){diagnostic(source,"识别失败，请核对账单");return;}
-            if(p!=null)savePayment(p);
-            else if(Payment.summary(text))diagnostic(source,"已跳过收支汇总");
-            else if(Payment.has(text,"支付|付款|扣款|续费|代扣|扣费|消费|转账|收款"))
-                diagnostic(source,"未识别到已完成的单笔交易");
+            notice.process(source,time,event,this::savePayment,status->diagnostic(source,status));
         });
     }
     void savePayment(Payment p){
